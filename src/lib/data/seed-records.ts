@@ -60,7 +60,7 @@ const WORK: Record<string, string[]> = {
     "Underground plumbing rough-in and inspection at the kitchen.",
   ],
   "div-ti": [
-    "Demoed existing finishes in suite 400; haul-off of two 30-yard dumpsters.",
+    "Tore out existing finishes in suite 400; haul-off of two 30-yard dumpsters.",
     "Framed operatories 1–6; top track and backing for dental chairs.",
     "Hung and taped walls in the dining room; level 4 finish at the bar wall.",
     "Installed ceiling grid in the kitchen; coordinated hood penetration with the mechanical sub.",
@@ -124,7 +124,7 @@ const PTP_TASKS: [string, string, string][] = [
   ["Hang board", "Overhead lifting, dust", "Board lift, glasses, N95 when sanding"],
   ["Pour slab", "Chemical burns, strains", "Gloves and boots, rotate on the screed"],
   ["Set steel", "Falls, struck by", "Tie off, tag lines, exclusion zone"],
-  ["Demo existing ceiling", "Falling debris, dust", "Barricade below, HEPA vac, eye protection"],
+  ["Remove existing ceiling", "Falling debris, dust", "Barricade below, HEPA vac, eye protection"],
   ["Load out debris", "Back strain, sharp edges", "Carts, cut-resistant gloves"],
 ];
 
@@ -521,7 +521,7 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
           8,
           {
             equipment: pick(["Panel LP-2A", "RTU-1 disconnect", "Water heater WH-1", "Exhaust fan EF-3"]),
-            reason: pick(["Relocate circuits for new operatory", "Replace belts", "Disconnect for demo", "Tie in new branch circuit"]),
+            reason: pick(["Relocate circuits for new operatory", "Replace belts", "Disconnect ahead of tear-out", "Tie in new branch circuit"]),
             energy: ["electrical"],
             points: [{ _id: "i1", point: "Breaker 14/16", device: "Breaker lockout", lock: `L-${Math.floor(10 + rnd() * 80)}` }],
             notified: true,

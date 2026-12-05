@@ -28,7 +28,7 @@ function memoryStore(): OutboxStore & { rows: Map<string, OutboxItem> } {
 }
 
 /** A server that stores each idempotency key once, like the submit_form() function in Postgres. */
-class FakeServer implements Transport {
+class StubServer implements Transport {
   records = new Map<string, { id: string; payload: unknown }>();
   calls = 0;
   /** Scripted failures, consumed in order: "down" (no connection), "lost" (stored, response lost), "reject". */
@@ -47,7 +47,7 @@ class FakeServer implements Transport {
   }
 }
 
-function fakeEnv() {
+function stubEnv() {
   const env = {
     t: 1_000_000,
     isOnline: true,
@@ -80,8 +80,8 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 
 async function setup() {
   const store = memoryStore();
-  const server = new FakeServer();
-  const env = fakeEnv();
+  const server = new StubServer();
+  const env = stubEnv();
   const engine = new SyncEngine(store, server, env);
   return { store, server, env, engine };
 }
@@ -224,8 +224,8 @@ describe("IndexedDB outbox", () => {
   });
 
   it("survives an app restart mid-sync without duplicating", async () => {
-    const server = new FakeServer();
-    const env = fakeEnv();
+    const server = new StubServer();
+    const env = stubEnv();
     env.isOnline = false;
     const first = new SyncEngine(idbOutboxStore, server, env);
     const item = await enqueue(first);
@@ -246,8 +246,8 @@ describe("IndexedDB outbox", () => {
 describe("shared phones", () => {
   it("only sends and shows the signed-in person's outbox items", async () => {
     const store = memoryStore();
-    const server = new FakeServer();
-    const env = fakeEnv();
+    const server = new StubServer();
+    const env = stubEnv();
     const engine = new SyncEngine(store, server, env);
     env.isOnline = false;
     engine.setOwner("luis");

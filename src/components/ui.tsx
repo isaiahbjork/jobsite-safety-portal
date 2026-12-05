@@ -30,6 +30,19 @@ const SIZE: Record<Size, string> = {
   xl: "h-16 px-6 text-[18px] gap-3 rounded-[16px]",
 };
 
+// cx() doesn't merge, and Tailwind orders same-property utilities by value, so a smaller
+// h-/px-/text-[..] passed in className would lose to the size preset. Drop the preset's
+// class for any property the caller sets (unprefixed only; responsive variants still stack).
+const SIZE_KEYS = ["h-", "px-", "py-", "gap-", "rounded-", "text-["];
+function sizeFor(size: Size, className?: string) {
+  if (!className) return SIZE[size];
+  const own = className.split(/\s+/);
+  return SIZE[size]
+    .split(" ")
+    .filter((c) => !SIZE_KEYS.some((k) => c.startsWith(k) && own.some((o) => o.startsWith(k))))
+    .join(" ");
+}
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
@@ -51,7 +64,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       className={cx(
         "press inline-flex select-none items-center justify-center whitespace-nowrap font-semibold tracking-[-0.01em] disabled:cursor-not-allowed",
         VARIANT[variant],
-        SIZE[size],
+        sizeFor(size, className),
         block ? "w-full min-w-0 shrink" : "shrink-0",
         className,
       )}
@@ -90,7 +103,7 @@ export function LinkButton({
       className={cx(
         "press inline-flex select-none items-center justify-center whitespace-nowrap font-semibold tracking-[-0.01em]",
         VARIANT[variant],
-        SIZE[size],
+        sizeFor(size, className),
         block ? "w-full min-w-0 shrink" : "shrink-0",
         className,
       )}
