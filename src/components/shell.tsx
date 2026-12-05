@@ -247,7 +247,7 @@ export function Screen({
         {!sync.online && (
           <div className="flex min-h-9 items-center justify-center gap-2 bg-ink px-4 py-1.5 text-center text-[13.5px] font-medium text-white lg:hidden" role="status" data-testid="offline-banner">
             <Icon name="cloud-off" size={16} />
-            Offline. Forms save on this phone and send when you’re back in range.
+            Offline · forms save on this phone
           </div>
         )}
       </header>
