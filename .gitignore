@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+*.tsbuildinfo
+next-env.d.ts
+test-results
+playwright-report
+lighthouse-*.html
+.env*.local
+.DS_Store
