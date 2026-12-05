@@ -59,7 +59,7 @@ export function ContextBlock({
     ]);
   if (wantWeather) rows.push(["Weather", <WeatherInline w={ctx.weather} loading={!ctx.weather} />]);
 
-  const summary = [ctx.project.number, fmtTime(ctx.startedAt), ctx.weather?.tempF != null ? `${ctx.weather.tempF}°F ${ctx.weather.description.toLowerCase()}` : null, ctx.gps ? (ctx.gps.source === "device" ? "GPS ✓" : "project location") : null]
+  const summary = [ctx.project.number, fmtTime(ctx.startedAt), ctx.weather?.tempF != null ? `${ctx.weather.tempF}°F ${ctx.weather.description.toLowerCase()}` : null, ctx.gps ? (ctx.gps.source === "device" ? "GPS ✓" : "no GPS fix") : null]
     .filter(Boolean)
     .join(" · ");
 

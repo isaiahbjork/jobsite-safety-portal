@@ -350,9 +350,10 @@ function FieldToday({
               <div className="grid grid-cols-2 gap-2">
                 {quick.map((id) => {
                   const t = findTemplate(id)!;
+                  const short: Record<string, string> = { "toolbox-talk": "Toolbox talk", "pre-task-plan": "Pre-task plan", jha: "JHA", "site-inspection": "Inspection" };
                   return (
-                    <Button key={id} size="lg" block icon={t.icon} loading={starting === id} onClick={() => begin(id)} className="h-16 justify-start px-4 text-[15.5px]" data-testid={`quick-${id}`}>
-                      <span className="truncate">{t.name}</span>
+                    <Button key={id} size="lg" block icon={t.icon} aria-label={`Start ${t.name}`} loading={starting === id} onClick={() => begin(id)} className="h-16 justify-start px-4 text-[15.5px]" data-testid={`quick-${id}`}>
+                      <span className="truncate">{short[id] ?? t.name}</span>
                     </Button>
                   );
                 })}
@@ -426,7 +427,13 @@ function OfficeToday({ today, week }: { today: Submission[] | null; week: Submis
   if (!dir || !me) return null;
   const lookups = { employeeName, topicTitle };
   const active = dir.projects.filter((p) => p.status === "active");
-  const reported = new Set((today ?? []).filter((s) => s.templateId === "daily-report").map((s) => s.projectId));
+  // On a weekend, look at the last workday instead of an empty Saturday.
+  const ref = new Date();
+  while (ref.getDay() === 0 || ref.getDay() === 6) ref.setDate(ref.getDate() - 1);
+  const refDay = ymd(ref);
+  const isToday = refDay === ymd(new Date());
+  const dayLabel = isToday ? "today" : fmtDate(refDay, { weekday: "short", month: "short", day: "numeric" });
+  const reported = new Set(week.filter((s) => s.templateId === "daily-report" && s.formDate === refDay).map((s) => s.projectId));
   const missing = active.filter((p) => !reported.has(p.id));
   const incidents = week.filter((s) => s.templateId === "incident" || s.templateId === "near-miss");
   const owed = week.filter((s) => s.status === "needs_signatures");
@@ -435,7 +442,7 @@ function OfficeToday({ today, week }: { today: Submission[] | null; week: Submis
     <div className="mt-8 space-y-10" data-testid="office-today">
       <div className="grid grid-cols-3 divide-x divide-hair border-y border-hair">
         {[
-          ["Daily reports", today === null ? "…" : `${reported.size}/${active.length}`, "active jobs today"],
+          ["Daily reports", today === null ? "…" : `${reported.size}/${active.length}`, `active jobs, ${dayLabel}`],
           ["Incidents", String(incidents.length), "last 7 days"],
           ["Signatures", String(owed.length), "owed, 7 days"],
         ].map(([k, v, sub]) => (
@@ -449,12 +456,12 @@ function OfficeToday({ today, week }: { today: Submission[] | null; week: Submis
 
       <section aria-labelledby="missing">
         <h2 id="missing" className="label-mono pb-2">
-          No daily report yet today
+          {isToday ? "No daily report yet today" : `No daily report for ${dayLabel}`}
         </h2>
         {today === null ? (
           <div className="skeleton h-4 w-2/3" />
         ) : missing.length === 0 ? (
-          <p className="border-y border-hair py-4 text-[15px] text-ok">Every active job has filed today.</p>
+          <p className="border-y border-hair py-4 text-[15px] text-ok">Every active job has filed {isToday ? "today" : `for ${dayLabel}`}.</p>
         ) : (
           <ul className="divide-y divide-hair border-y border-hair">
             {missing.slice(0, 6).map((p) => (
