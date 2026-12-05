@@ -1,0 +1,313 @@
+"use client";
+
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { ContextBlock } from "@/components/form/context-block";
+import { RecordBody, usePdf } from "@/components/form/record";
+import { SignatureImage } from "@/components/form/signature-pad";
+import { SignatureSlots } from "@/components/form/signatures";
+import { Icon } from "@/components/icons";
+import { Screen } from "@/components/shell";
+import { Button, Empty, Pill, Spinner, cx, fmtDate, fmtDateTime } from "@/components/ui";
+import { canReviseRecords } from "@/lib/access";
+import { startRevision } from "@/lib/app/drafts";
+import { useApp } from "@/lib/app/store";
+import type { SignaturePayload } from "@/lib/data/adapter";
+import type { Signature, Submission, SubmissionVersion } from "@/lib/data/types";
+import { slotsNeedingSignature } from "@/lib/forms/engine";
+import { findTemplate } from "@/lib/forms/templates";
+import { uuid } from "@/lib/sync/engine";
+
+export default function ViewPage() {
+  return (
+    <Suspense fallback={null}>
+      <View />
+    </Suspense>
+  );
+}
+
+function View() {
+  const id = useSearchParams().get("id");
+  const { adapter, syncTick } = useApp();
+  const [s, setS] = useState<Submission | null | undefined>(undefined);
+  const [versions, setVersions] = useState<SubmissionVersion[]>([]);
+
+  useEffect(() => {
+    if (!adapter || !id) return;
+    adapter.getSubmission(id).then(setS).catch(() => setS(null));
+    adapter.listVersions(id).then(setVersions).catch(() => setVersions([]));
+  }, [adapter, id, syncTick]);
+
+  if (s === undefined)
+    return (
+      <Screen title="Record" back={() => history.back()}>
+        <div className="flex justify-center py-24 text-ink-4">
+          <Spinner />
+        </div>
+      </Screen>
+    );
+  if (!s)
+    return (
+      <Screen title="Record" back="/home/">
+        <Empty icon="locked" title="Record not available">
+          It doesn’t exist or you don’t have access to it. Records on your projects need the Records tile.
+        </Empty>
+      </Screen>
+    );
+  return <RecordView key={`${s.id}-${s.version}`} s={s} versions={versions} />;
+}
+
+function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersion[] }) {
+  const { me, dir, engine, sync, toast, employeeName, topicTitle } = useApp();
+  const router = useRouter();
+  const template = findTemplate(s.templateId)!;
+  const { download } = usePdf();
+  const [shown, setShown] = useState<SubmissionVersion | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [revising, setRevising] = useState(false);
+  const [collecting, setCollecting] = useState(false);
+  const [newSigs, setNewSigs] = useState<Signature[]>([]);
+  const lookups = useMemo(() => ({ employeeName, topicTitle }), [employeeName, topicTitle]);
+
+  if (!me || !dir) return null;
+  const project = dir.projects.find((p) => p.id === s.projectId);
+  const needs = slotsNeedingSignature(template, [...s.signatures, ...newSigs]);
+  const pendingHere = sync.items.filter((i) => i.status !== "synced" && ((i.payload as { submissionId?: string }).submissionId === s.id || i.refId === s.id));
+  const canRevise = canReviseRecords(me) || s.submittedBy === me.id;
+  const viewing = shown && shown.version !== s.version ? shown : null;
+  const values = viewing?.values ?? s.values;
+  const signatures = viewing?.signatures ?? s.signatures;
+  const highlight = viewing ? undefined : new Set((versions.find((v) => v.version === s.version)?.changes ?? []).map((c) => c.fieldId.split(".").slice(0, 2).join(".")).flatMap((x) => [x, x.split(".")[0]]));
+  const supervisors = project ? ([project.superintendentId, project.pmId, ...project.personnelIds.filter((pid) => dir.employees.find((e) => e.id === pid)?.roles.includes("foreman"))].filter(Boolean) as string[]) : [];
+
+  async function revise() {
+    setRevising(true);
+    const d = await startRevision(s);
+    router.push(`/forms/fill/?d=${d.id}`);
+  }
+
+  async function sendSignatures() {
+    if (!engine || !me || !newSigs.length) return;
+    const payload: SignaturePayload = { submissionId: s.id, signatures: newSigs, signedBy: me.id, signedByName: `${me.firstName} ${me.lastName}` };
+    await engine.enqueue({ kind: "signature", refId: s.id, label: `${template.name} · signatures`, projectId: s.projectId, payload, idempotencyKey: `sig-${uuid()}` });
+    setNewSigs([]);
+    setCollecting(false);
+    toast(navigator.onLine ? "Signatures sent" : "Signatures saved on this phone. They send when you have signal.", "ok");
+  }
+
+  return (
+    <Screen
+      title={template.name}
+      back={() => (history.length > 1 ? router.back() : router.push("/records/"))}
+      actions={
+        <Button
+          size="sm"
+          variant="ghost"
+          icon="download"
+          loading={pdfBusy}
+          className="hidden lg:inline-flex"
+          onClick={async () => {
+            setPdfBusy(true);
+            await download(s, viewing ?? undefined).catch(() => toast("Couldn’t build the PDF", "bad"));
+            setPdfBusy(false);
+          }}
+        >
+          PDF
+        </Button>
+      }
+    >
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-14">
+        <div className="min-w-0">
+          <header className="pt-2 pb-6">
+            <div className="label-mono flex flex-wrap items-center gap-x-2">
+              <span className="text-accent-ink">{template.code}</span>
+              <span>·</span>
+              <span className="tnum">{fmtDate(s.formDate, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</span>
+            </div>
+            <h1 className="mt-2 text-[30px] leading-[1.08] font-semibold tracking-[-0.025em]">{template.name}</h1>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {s.status === "complete" ? <Pill tone="ok" icon="check">Complete</Pill> : <Pill tone="warn" icon="pen">Needs signatures</Pill>}
+              <Pill>Version {s.version}</Pill>
+              {s.revisedAt && <span className="text-[13.5px] text-ink-3">Revised {fmtDateTime(s.revisedAt)} by {s.revisedByName}</span>}
+            </div>
+          </header>
+
+          {viewing && (
+            <div className="mb-6 flex items-center gap-3 rounded-[14px] bg-sky-wash px-4 py-3 text-[15px] text-[#1d3c8f]" role="status">
+              <Icon name="history" size={20} />
+              <span className="flex-1">
+                Showing version {viewing.version} from {fmtDateTime(viewing.editedAt)}.
+              </span>
+              <button className="h-10 rounded-full px-3 font-semibold hover:bg-white/60" onClick={() => setShown(null)}>
+                Back to current
+              </button>
+            </div>
+          )}
+
+          {pendingHere.length > 0 && (
+            <div className="mb-6 flex items-center gap-3 rounded-[14px] bg-warn-wash px-4 py-3 text-[15px] text-[#5f3b03]" role="status">
+              <Icon name="device" size={20} />
+              A change to this record is saved on this phone and waiting to sync.
+            </div>
+          )}
+
+          <ContextBlock ctx={s.context} wantGps={!!s.context.gps} wantWeather={!!s.context.weather} submittedAt={s.submittedAt} />
+
+          <div className="mt-8">
+            <RecordBody template={template} values={values} attachments={viewing?.attachments ?? s.attachments} lookups={lookups} highlight={highlight} />
+          </div>
+
+          <section className="mt-10" aria-labelledby="sigs">
+            <h2 id="sigs" className="label-mono pb-2">
+              Signatures
+            </h2>
+            <ul className="divide-y divide-hair border-y border-hair">
+              {template.signatures.map((slot) => {
+                const list = signatures.filter((x) => x.slot === slot.id);
+                return (
+                  <li key={slot.id} className="py-3.5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-[15px] font-semibold">{slot.label}</span>
+                      {list.length === 0 && <span className={cx("text-[13.5px]", slot.required ? "font-semibold text-bad" : "text-ink-4")}>{slot.required ? "Required, not signed" : "Not signed"}</span>}
+                    </div>
+                    {list.length > 0 && (
+                      <ul className="mt-2 space-y-2">
+                        {list.map((sig) => (
+                          <li key={sig.id} className="flex items-center gap-4">
+                            <div className="w-[140px] shrink-0 overflow-hidden">
+                              <SignatureImage sig={sig} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className={cx("text-[15px] font-medium", !sig.valid && "text-ink-3 line-through")}>{sig.signerName}</div>
+                              <div className="tnum text-[13px] text-ink-3">
+                                {sig.signerRole} · {fmtDateTime(sig.signedAt)}
+                              </div>
+                              {!sig.valid && (
+                                <div className="mt-0.5 text-[13px] font-semibold text-warn">
+                                  Voided {sig.invalidatedAt ? fmtDateTime(sig.invalidatedAt) : ""}: {sig.invalidatedReason?.toLowerCase()}
+                                </div>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          {!viewing && needs.length > 0 && (
+            <section className="mt-10" aria-labelledby="collect">
+              {!collecting ? (
+                <div className="rounded-[16px] bg-accent-wash px-5 py-4">
+                  <div id="collect" className="text-[16px] font-semibold text-accent-ink">
+                    {needs.length} signature{needs.length === 1 ? "" : "s"} needed
+                  </div>
+                  <p className="mt-1 text-[15px] text-ink-2">{needs.map((n) => n.label).join(", ")}. Hand the phone to each signer.</p>
+                  <Button variant="primary" size="lg" icon="pen" className="mt-3" onClick={() => setCollecting(true)} data-testid="collect-signatures">
+                    Collect signatures
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <h2 id="collect" className="mb-4 text-[21px] font-semibold tracking-[-0.02em]">
+                    Collect signatures
+                  </h2>
+                  <SignatureSlots
+                    template={template}
+                    values={s.values}
+                    signatures={[...s.signatures, ...newSigs]}
+                    me={me}
+                    employees={dir.employees}
+                    supervisors={supervisors}
+                    only={slotsNeedingSignature(template, s.signatures).map((x) => x.id)}
+                    onAdd={(sig) => setNewSigs((l) => [...l, sig])}
+                    onRemove={(sid) => setNewSigs((l) => l.filter((x) => x.id !== sid))}
+                    removable={(sig) => newSigs.some((x) => x.id === sig.id)}
+                  />
+                  <div className="mt-6 flex gap-2">
+                    <Button size="lg" onClick={() => (setCollecting(false), setNewSigs([]))}>
+                      Cancel
+                    </Button>
+                    <Button variant="primary" size="lg" disabled={!newSigs.length} onClick={sendSignatures} data-testid="send-signatures">
+                      Save {newSigs.length || ""} signature{newSigs.length === 1 ? "" : "s"}
+                    </Button>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+        </div>
+
+        <aside className="mt-10 lg:mt-0 lg:pt-2">
+          <div className="space-y-2 lg:sticky lg:top-6">
+            <Button
+              variant="primary"
+              size="lg"
+              block
+              icon="download"
+              loading={pdfBusy}
+              data-testid="download-pdf"
+              onClick={async () => {
+                setPdfBusy(true);
+                await download(s, viewing ?? undefined).catch(() => toast("Couldn’t build the PDF", "bad"));
+                setPdfBusy(false);
+              }}
+            >
+              Download PDF{viewing ? ` (v${viewing.version})` : ""}
+            </Button>
+            {canRevise && !viewing && (
+              <Button size="lg" block icon="edit" loading={revising} onClick={revise} disabled={pendingHere.length > 0} data-testid="revise">
+                Revise
+              </Button>
+            )}
+
+            <section className="pt-8" aria-labelledby="history">
+              <h2 id="history" className="label-mono pb-2">
+                History
+              </h2>
+              <ol className="relative border-l border-hair pl-5">
+                {(versions.length ? [...versions].reverse() : []).map((v) => (
+                  <li key={v.id} className="relative pb-6 last:pb-0">
+                    <span className={cx("absolute top-1.5 -left-[25px] h-2.5 w-2.5 rounded-full ring-4 ring-paper", v.version === s.version ? "bg-accent" : "bg-hair-2")} />
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[14.5px] font-semibold">Version {v.version}</span>
+                      <span className="tnum text-[12.5px] text-ink-3">{fmtDateTime(v.editedAt)}</span>
+                    </div>
+                    <div className="text-[14px] text-ink-2">{v.version === 1 ? `Submitted by ${v.editedByName}` : `${v.editedByName}: ${v.reason}`}</div>
+                    {v.changes.length > 0 && (
+                      <details className="mt-1.5 group">
+                        <summary className="flex h-9 cursor-pointer list-none items-center gap-1 text-[13.5px] font-semibold text-ink-3 hover:text-ink">
+                          <Icon name="chev-r" size={15} className="transition-transform group-open:rotate-90" />
+                          {v.changes.length} change{v.changes.length === 1 ? "" : "s"}
+                        </summary>
+                        <ul className="mt-1 space-y-2">
+                          {v.changes.map((c) => (
+                            <li key={c.fieldId} className="text-[13.5px] leading-snug">
+                              <div className="font-medium">{c.label}</div>
+                              <div className="text-bad line-through decoration-bad/40">{c.before}</div>
+                              <div className="text-ok">{c.after}</div>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                    {v.invalidatedSignatureIds.length > 0 && <div className="mt-1 text-[13px] font-semibold text-warn">Voided {v.invalidatedSignatureIds.length} signature{v.invalidatedSignatureIds.length === 1 ? "" : "s"}</div>}
+                    {v.version !== s.version && (
+                      <button className="mt-1 h-9 text-[13.5px] font-semibold text-ink-3 underline decoration-hair-2 underline-offset-4 hover:text-ink" onClick={() => setShown(v)}>
+                        View this version
+                      </button>
+                    )}
+                  </li>
+                ))}
+                {versions.length === 0 && <li className="text-[14px] text-ink-3">Submitted {fmtDateTime(s.submittedAt)} by {s.submittedByName}. No revisions.</li>}
+              </ol>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </Screen>
+  );
+}

@@ -1,0 +1,195 @@
+"use client";
+
+// Read-only rendering of a submitted record, driven by the same template as the form.
+
+import { useCallback } from "react";
+import { useApp } from "@/lib/app/store";
+import { COMPANY } from "@/lib/data/seed-directory";
+import type { Attachment, FormValues, Submission, SubmissionVersion } from "@/lib/data/types";
+import { checklistLabels, computeValue, formatValue, isEmpty, isVisible, type Lookups } from "@/lib/forms/engine";
+import type { ChecklistAnswer, FormTemplate, TableRow } from "@/lib/forms/schema";
+import { buildFormPdf, downloadBytes, pdfFileName } from "@/lib/pdf/form-pdf";
+import { findTemplate } from "@/lib/forms/templates";
+import { Icon } from "../icons";
+import { cx, fmtBytes } from "../ui";
+import { Thumb } from "./fields";
+import { getMediaBlob } from "./media";
+
+export function RecordBody({ template, values, attachments, lookups, highlight }: { template: FormTemplate; values: FormValues; attachments: Attachment[]; lookups: Lookups; highlight?: Set<string> }) {
+  return (
+    <div className="space-y-10">
+      {template.sections.map((section) => {
+        const fields = section.fields.filter((f) => isVisible(f, values) && f.type !== "info");
+        if (!fields.length) return null;
+        return (
+          <section key={section.id} aria-labelledby={`r-${section.id}`}>
+            <h2 id={`r-${section.id}`} className="label-mono pb-2">
+              {section.title}
+            </h2>
+            <dl className="divide-y divide-hair border-y border-hair">
+              {fields.map((f) => {
+                const v = values[f.id];
+                const changed = highlight?.has(f.id);
+                if (f.type === "checklist") {
+                  const answers = (v as Record<string, ChecklistAnswer>) ?? {};
+                  const labels = checklistLabels(f);
+                  return (
+                    <div key={f.id} className="py-3">
+                      <dt className="pb-1 text-[14px] font-medium text-ink-3">{f.label}</dt>
+                      <dd>
+                        <ul className="space-y-1.5">
+                          {f.items.map((item) => {
+                            const a = answers[item.id];
+                            return (
+                              <li key={item.id} className={cx("flex gap-3 text-[15px] leading-snug", highlight?.has(`${f.id}.${item.id}`) && "rounded-[6px] bg-sky-wash")}>
+                                <span
+                                  className={cx(
+                                    "mt-[1px] inline-flex h-[22px] w-[72px] shrink-0 items-center justify-center rounded-full text-[12px] font-semibold",
+                                    a?.r === "pass" ? "bg-ok-wash text-ok" : a?.r === "fail" ? "bg-bad text-white" : "bg-ink/[0.05] text-ink-3",
+                                  )}
+                                >
+                                  {a?.r ? labels[a.r] : "—"}
+                                </span>
+                                <span className="min-w-0">
+                                  {item.label}
+                                  {a?.note && <span className="mt-0.5 block text-[14px] text-ink-3">“{a.note}”</span>}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </dd>
+                    </div>
+                  );
+                }
+                if (f.type === "table") {
+                  const rows = (v as TableRow[]) ?? [];
+                  return (
+                    <div key={f.id} className={cx("py-3", changed && "bg-sky-wash")}>
+                      <dt className="pb-1.5 text-[14px] font-medium text-ink-3">{f.label}</dt>
+                      <dd className="-mx-1 overflow-x-auto">
+                        {rows.length ? (
+                          <table className="w-full min-w-[480px] text-left text-[14px]">
+                            <thead>
+                              <tr className="text-ink-3">
+                                {f.columns.map((c) => (
+                                  <th key={c.id} className="px-1 pb-1 font-medium">
+                                    {c.label}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-hair">
+                              {rows.map((r) => (
+                                <tr key={r._id}>
+                                  {f.columns.map((c) => {
+                                    const raw = String(r[c.id] ?? "");
+                                    return (
+                                      <td key={c.id} className="px-1 py-1.5 align-top">
+                                        {(c.type === "select" ? c.options?.find((o) => o.value === raw)?.label : raw) || "—"}
+                                        {raw && c.unit ? ` ${c.unit}` : ""}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        ) : (
+                          <span className="px-1 text-[15px] text-ink-3">None</span>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                }
+                if (f.type === "photos" || f.type === "files") {
+                  const ids = (v as string[]) ?? [];
+                  const items = ids.map((id) => attachments.find((a) => a.id === id)).filter(Boolean) as Attachment[];
+                  return (
+                    <div key={f.id} className="py-3">
+                      <dt className="pb-2 text-[14px] font-medium text-ink-3">{f.label}</dt>
+                      <dd>
+                        {items.length === 0 ? (
+                          <span className="text-[15px] text-ink-3">—</span>
+                        ) : f.type === "photos" ? (
+                          <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                            {items.map((a) => (
+                              <li key={a.id}>
+                                <Thumb a={a} />
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <ul className="space-y-1">
+                            {items.map((a) => (
+                              <li key={a.id}>
+                                <MediaLink a={a} />
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                }
+                const text = f.type === "computed" ? formatValue(template, f, null, values, lookups) : formatValue(template, f, v, values, lookups);
+                const warn = f.type === "computed" && f.warnAbove !== undefined && (computeValue(template, f, values) ?? 0) > f.warnAbove;
+                return (
+                  <div key={f.id} className={cx("grid gap-1 py-3 sm:grid-cols-[minmax(0,220px)_1fr] sm:gap-6", changed && "-mx-2 rounded-[8px] bg-sky-wash px-2")}>
+                    <dt className="text-[14px] font-medium text-ink-3 sm:pt-px">{f.label}</dt>
+                    <dd className={cx("text-[15.5px] leading-snug whitespace-pre-wrap", isEmpty(f, v) && f.type !== "computed" ? "text-ink-4" : "text-ink", warn && "font-semibold text-bad")}>
+                      {text}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function MediaLink({ a }: { a: Attachment }) {
+  const { adapter } = useApp();
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        const b = await getMediaBlob(adapter, a.id);
+        if (b) window.open(URL.createObjectURL(b), "_blank");
+      }}
+      className="inline-flex min-h-[44px] items-center gap-2 text-[15px] font-medium underline decoration-hair-2 underline-offset-4 hover:decoration-ink"
+    >
+      <Icon name={a.mimeType === "application/pdf" ? "pdf" : "file"} size={19} className="text-ink-3" />
+      {a.name} <span className="text-ink-3 no-underline">{fmtBytes(a.size)}</span>
+    </button>
+  );
+}
+
+/** Builds the PDF for a record (or one of its prior versions) with this user's lookups and media. */
+export function usePdf() {
+  const { adapter, employeeName, topicTitle } = useApp();
+  const build = useCallback(
+    async (s: Submission, v?: SubmissionVersion) => {
+      const template = findTemplate(s.templateId)!;
+      const bytes = await buildFormPdf(s, template, {
+        company: COMPANY.name,
+        lookups: { employeeName, topicTitle },
+        getMedia: (id) => getMediaBlob(adapter, id),
+        version: v && v.version !== s.version ? v : undefined,
+      });
+      return { bytes, name: pdfFileName(s, template, v && v.version !== s.version ? v.version : undefined) };
+    },
+    [adapter, employeeName, topicTitle],
+  );
+  const download = useCallback(
+    async (s: Submission, v?: SubmissionVersion) => {
+      const { bytes, name } = await build(s, v);
+      downloadBytes(bytes, name);
+    },
+    [build],
+  );
+  return { build, download };
+}
