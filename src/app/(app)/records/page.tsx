@@ -456,7 +456,7 @@ function MonthGrid({ y, m, byDay, day, onDay, today }: { y: number; m: number; b
                 c === today && !on && "shadow-[inset_0_0_0_1.5px_var(--color-ink)]",
               )}
             >
-              <span className={cx("tnum leading-none", n && !on && "font-semibold text-ink")}>{Number(c.slice(-2))}</span>
+              <span className={cx("tnum leading-none", n > 0 && !on && "font-semibold text-ink")}>{Number(c.slice(-2))}</span>
               {n > 0 && (
                 <span className="tnum mt-1 flex items-center gap-0.5 text-[10.5px] leading-none font-semibold">
                   <span
