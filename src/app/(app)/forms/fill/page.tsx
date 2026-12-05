@@ -1,0 +1,425 @@
+"use client";
+
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ContextBlock } from "@/components/form/context-block";
+import { FieldInput, type FieldEnv } from "@/components/form/fields";
+import { SignatureSlots } from "@/components/form/signatures";
+import { Icon } from "@/components/icons";
+import { Screen } from "@/components/shell";
+import { Button, Empty, Sheet, Spinner, cx, fmtTime } from "@/components/ui";
+import { submitDraft } from "@/lib/app/drafts";
+import { useApp } from "@/lib/app/store";
+import { getPosition, getWeather } from "@/lib/conditions";
+import type { Draft, Submission } from "@/lib/data/types";
+import { blobs, drafts } from "@/lib/device/db";
+import { diffValues, invalidateSignatures, isVisible, progress, pruneHidden, sectionProgress, slotsVoidedBy, validate } from "@/lib/forms/engine";
+import { findTemplate } from "@/lib/forms/templates";
+import type { Field } from "@/lib/forms/schema";
+import { addAttachment } from "@/lib/media";
+
+export default function FillPage() {
+  return (
+    <Suspense fallback={null}>
+      <Fill />
+    </Suspense>
+  );
+}
+
+function Fill() {
+  const id = useSearchParams().get("d");
+  const [draft, setDraft] = useState<Draft | null | undefined>(undefined);
+  useEffect(() => {
+    if (!id) return setDraft(null);
+    drafts.get(id).then((d) => setDraft(d && d.state === "editing" ? d : null));
+  }, [id]);
+
+  if (draft === undefined)
+    return (
+      <Screen title="Form">
+        <div className="flex justify-center py-24 text-ink-4">
+          <Spinner />
+        </div>
+      </Screen>
+    );
+  if (!draft)
+    return (
+      <Screen title="Form" back="/forms/">
+        <Empty icon="forms" title="This draft isn’t on this phone">
+          It may have been submitted already or discarded. Submitted forms are under My forms.
+        </Empty>
+      </Screen>
+    );
+  return <Editor initial={draft} />;
+}
+
+function Editor({ initial }: { initial: Draft }) {
+  const { me, dir, engine, adapter, toast, employeeName, topicTitle } = useApp();
+  const router = useRouter();
+  const template = findTemplate(initial.templateId)!;
+  const [draft, setDraft] = useState(initial);
+  const [showErrors, setShowErrors] = useState(false);
+  const [savedAt, setSavedAt] = useState<string | null>(initial.updatedAt);
+  const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [original, setOriginal] = useState<Submission | null>(null);
+  const dirty = useRef(false);
+
+  const project = dir?.projects.find((p) => p.id === draft.projectId) ?? null;
+  const isRevision = !!draft.revisionOf;
+
+  // System context: GPS and weather are captured once, when the form starts. Never on a revision.
+  useEffect(() => {
+    if (isRevision || !project) return;
+    const ctx = initial.context;
+    if (template.context.gps && !ctx.gps) getPosition(project).then((gps) => setDraft((d) => ({ ...d, context: { ...d.context, gps } })));
+    if (template.context.weather && !ctx.weather) getWeather(project).then((weather) => setDraft((d) => ({ ...d, context: { ...d.context, weather } })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (draft.revisionOf && adapter) adapter.getSubmission(draft.revisionOf.submissionId).then(setOriginal);
+  }, [draft.revisionOf, adapter]);
+
+  // Autosave to the phone, debounced. Survives a closed tab, a dead battery restart, no signal.
+  useEffect(() => {
+    if (draft === initial) return;
+    dirty.current = true;
+    setSaving(true);
+    const t = setTimeout(async () => {
+      const updatedAt = new Date().toISOString();
+      await drafts.put({ ...draft, updatedAt });
+      dirty.current = false;
+      setSaving(false);
+      setSavedAt(updatedAt);
+    }, 450);
+    return () => clearTimeout(t);
+  }, [draft, initial]);
+
+  // Flush on hide, so switching apps mid-form never loses a keystroke.
+  useEffect(() => {
+    const flush = () => {
+      if (dirty.current) void drafts.put({ ...draftRef.current, updatedAt: new Date().toISOString() });
+    };
+    document.addEventListener("visibilitychange", flush);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", flush);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, []);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const setValue = useCallback((fieldId: string, v: unknown) => setDraft((d) => ({ ...d, values: { ...d.values, [fieldId]: v } })), []);
+
+  const env: FieldEnv = useMemo(
+    () => ({
+      template,
+      values: draft.values,
+      attachments: draft.attachments,
+      employees: dir?.employees ?? [],
+      assigned: project?.personnelIds ?? [],
+      topics: dir?.topics ?? [],
+      addFiles: async (field: Field, files: File[], kind) => {
+        for (const f of files) {
+          try {
+            const a = await addAttachment(f, field.id, kind);
+            setDraft((d) => ({ ...d, attachments: [...d.attachments, a], values: { ...d.values, [field.id]: [...((d.values[field.id] as string[]) ?? []), a.id] } }));
+          } catch (e) {
+            toast((e as Error).message, "bad");
+          }
+        }
+      },
+      removeAttachment: (aid) => {
+        void blobs.delete(aid);
+        setDraft((d) => {
+          const a = d.attachments.find((x) => x.id === aid);
+          const field = a?.fieldId;
+          return {
+            ...d,
+            attachments: d.attachments.filter((x) => x.id !== aid),
+            values: field ? { ...d.values, [field]: ((d.values[field] as string[]) ?? []).filter((x) => x !== aid) } : d.values,
+          };
+        });
+      },
+    }),
+    [template, draft.values, draft.attachments, dir, project, toast],
+  );
+
+
+  const lookups = useMemo(() => ({ employeeName, topicTitle }), [employeeName, topicTitle]);
+
+  // Revisions: what changed against the record, and which signatures that will void.
+  const changes = useMemo(
+    () => (original ? diffValues(template, original.values, pruneHidden(template, draft.values), lookups) : []),
+    [original, template, draft.values, lookups],
+  );
+  const voidSlots = useMemo(() => (original ? slotsVoidedBy(template, changes) : []), [original, template, changes]);
+  const willVoid = useMemo(
+    () => (original ? invalidateSignatures(template, changes, original.signatures, me?.id ?? "", "").voided : []),
+    [original, template, changes, me],
+  );
+
+  // On a revision, show signatures as they will be after the change: voided ones need collecting again.
+  const shownSignatures = useMemo(
+    () => (original ? invalidateSignatures(template, changes, draft.signatures, me?.id ?? "", new Date().toISOString()).signatures : draft.signatures),
+    [original, template, changes, draft.signatures, me],
+  );
+  const check = useMemo(() => {
+    const r = validate(template, draft.values, shownSignatures);
+    // A revision can be saved before everyone re-signs; the record then shows as needing signatures.
+    return isRevision ? { ...r, signatureErrors: {}, valid: Object.keys(r.fieldErrors).length === 0 } : r;
+  }, [template, draft.values, shownSignatures, isRevision]);
+  const prog = progress(template, draft.values, shownSignatures);
+  const sections = sectionProgress(template, draft.values);
+
+  if (!me || !dir) return null;
+  const supervisors = project ? [project.superintendentId, project.pmId, ...project.personnelIds.filter((pid) => dir.employees.find((e) => e.id === pid)?.roles.includes("foreman"))].filter(Boolean) as string[] : [];
+
+  function jumpTo(id: string) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => el.querySelector<HTMLElement>("input, textarea, select, button")?.focus({ preventScroll: true }), 350);
+  }
+
+  async function onSubmit() {
+    setShowErrors(true);
+    if (!check.valid) {
+      const n = Object.keys(check.fieldErrors).length + Object.keys(check.signatureErrors).length;
+      toast(`${n} ${n === 1 ? "thing needs" : "things need"} attention`, "bad");
+      if (check.firstErrorId) jumpTo(check.firstErrorId);
+      return;
+    }
+    if (isRevision) return setReviewOpen(true);
+    await send();
+  }
+
+  async function send() {
+    if (!engine) return;
+    setSubmitting(true);
+    const d = { ...draftRef.current, updatedAt: new Date().toISOString() };
+    await drafts.put(d);
+    await submitDraft(d, engine, reason);
+    toast(navigator.onLine ? "Submitted. Sending to the office…" : "Saved on this phone. It sends when you have signal.", "ok");
+    router.replace(isRevision ? `/forms/view/?id=${d.revisionOf!.submissionId}` : "/forms/?tab=mine");
+  }
+
+  async function discard() {
+    for (const a of draft.attachments) await blobs.delete(a.id);
+    await drafts.delete(draft.id);
+    router.replace("/forms/");
+  }
+
+  let sectionNo = 0;
+  return (
+    <Screen
+      title={isRevision ? `Revise ${template.name}` : template.name}
+      back={() => router.back()}
+      actions={
+        <button onClick={() => setConfirmDiscard(true)} className="press hidden h-10 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-ink-3 hover:bg-ink/[0.05] hover:text-bad lg:inline-flex">
+          <Icon name="trash" size={17} /> {isRevision ? "Cancel revision" : "Discard"}
+        </button>
+      }
+    >
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_240px] lg:gap-14">
+        <div className="min-w-0">
+          <header className="pt-2 pb-6">
+            <div className="label-mono flex items-center gap-2">
+              <span className="text-accent-ink">{template.code}</span> · {template.minutes} min
+            </div>
+            <h1 className="mt-2 text-[30px] leading-[1.08] font-semibold tracking-[-0.025em]">{isRevision ? `Revise ${template.name}` : template.name}</h1>
+            <p className="mt-2 max-w-[56ch] text-[15.5px] leading-relaxed text-ink-3">{template.description}</p>
+            <SaveState saving={saving} savedAt={savedAt} />
+          </header>
+
+          {isRevision && original && (
+            <div className="mb-6 rounded-[14px] bg-sky-wash px-4 py-3.5 text-[15px] leading-snug text-[#1d3c8f]" role="status">
+              <div className="font-semibold">Editing version {original.version}</div>
+              <div className="mt-0.5">
+                {changes.length === 0
+                  ? "No changes yet. Every change is kept in the record’s history with your name."
+                  : `${changes.length} change${changes.length === 1 ? "" : "s"}.${willVoid.length ? ` ${willVoid.length} signature${willVoid.length === 1 ? "" : "s"} (${voidSlots.map((s) => s.label).join(", ")}) will need signing again.` : " No signatures are affected."}`}
+              </div>
+            </div>
+          )}
+
+          <ContextBlock ctx={draft.context} wantGps={template.context.gps} wantWeather={template.context.weather} />
+
+          {template.sections.map((section) => {
+            const fields = section.fields.filter((f) => isVisible(f, draft.values));
+            if (!fields.length) return null;
+            sectionNo++;
+            return (
+              <section key={section.id} id={`sec-${section.id}`} className="scroll-mt-20 pt-10" aria-labelledby={`h-${section.id}`}>
+                <div className="mb-5 flex items-baseline gap-3">
+                  <span className="tnum font-mono text-[13px] text-ink-4">{String(sectionNo).padStart(2, "0")}</span>
+                  <div>
+                    <h2 id={`h-${section.id}`} className="text-[21px] font-semibold tracking-[-0.02em]">
+                      {section.title}
+                    </h2>
+                    {section.description && <p className="mt-1 text-[15px] leading-snug text-ink-3">{section.description}</p>}
+                  </div>
+                </div>
+                <div className="grid gap-x-5 gap-y-6 sm:grid-cols-2">
+                  {fields.map((f) => (
+                    <div key={f.id} className={cx("min-w-0 scroll-mt-24", !f.half && "sm:col-span-2")}>
+                      <FieldInput field={f} value={draft.values[f.id]} onChange={(v) => setValue(f.id, v)} error={showErrors ? check.fieldErrors[f.id] : null} env={env} />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+
+          <section id="sec-signatures" className="scroll-mt-20 pt-12" aria-labelledby="h-signatures">
+            <div className="mb-5 flex items-baseline gap-3">
+              <span className="tnum font-mono text-[13px] text-ink-4">{String(sectionNo + 1).padStart(2, "0")}</span>
+              <h2 id="h-signatures" className="text-[21px] font-semibold tracking-[-0.02em]">
+                Signatures
+              </h2>
+            </div>
+            <SignatureSlots
+              template={template}
+              values={draft.values}
+              signatures={shownSignatures}
+              me={me}
+              employees={dir.employees}
+              supervisors={supervisors}
+              errors={showErrors ? check.signatureErrors : undefined}
+              onAdd={(s) => setDraft((d) => ({ ...d, signatures: [...d.signatures, s] }))}
+              onRemove={(sid) => setDraft((d) => ({ ...d, signatures: d.signatures.filter((x) => x.id !== sid) }))}
+              removable={(sig) => !original?.signatures.some((o) => o.id === sig.id)}
+            />
+          </section>
+
+          <div className="sticky bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-10 -mx-5 mt-12 bg-paper/92 px-5 pt-3 pb-3 backdrop-blur-xl lg:bottom-0 lg:mx-0 lg:px-0 lg:pb-6">
+            <div className="mb-2.5 h-1 overflow-hidden rounded-full bg-hair">
+              <div className="h-full rounded-full bg-accent transition-[width] duration-500 ease-[var(--ease-out)]" style={{ width: `${Math.round(prog.ratio * 100)}%` }} />
+            </div>
+            <div className="flex items-center gap-3">
+              <button onClick={() => setConfirmDiscard(true)} className="press flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] text-ink-3 shadow-[inset_0_0_0_1px_var(--color-hair-2)] hover:text-bad lg:hidden" aria-label="Discard draft">
+                <Icon name="trash" size={21} />
+              </button>
+              <Button variant="primary" size="lg" block onClick={onSubmit} loading={submitting} data-testid="submit-form" iconRight="arrow">
+                {isRevision ? "Save revision" : check.valid ? "Submit" : `Submit · ${prog.done}/${prog.total}`}
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <aside className="hidden lg:block">
+          <nav className="sticky top-8 pt-[120px]" aria-label="Form sections">
+            <div className="label-mono mb-3">{Math.round(prog.ratio * 100)}% complete</div>
+            <ol className="space-y-0.5">
+              {sections.map((s) =>
+                template.sections.find((x) => x.id === s.id)!.fields.some((f) => isVisible(f, draft.values)) ? (
+                  <li key={s.id}>
+                    <button onClick={() => jumpTo(`sec-${s.id}`)} className="flex h-10 w-full items-center gap-2.5 rounded-[10px] px-2 text-left text-[14.5px] hover:bg-ink/[0.04]">
+                      <StepDot done={s.complete && (s.touched || s.total > 0)} error={showErrors && !s.complete} />
+                      <span className={cx("truncate", s.complete ? "text-ink" : "text-ink-2")}>{s.title}</span>
+                    </button>
+                  </li>
+                ) : null,
+              )}
+              <li>
+                <button onClick={() => jumpTo("sec-signatures")} className="flex h-10 w-full items-center gap-2.5 rounded-[10px] px-2 text-left text-[14.5px] hover:bg-ink/[0.04]">
+                  <StepDot done={Object.keys(check.signatureErrors).length === 0} error={showErrors && Object.keys(check.signatureErrors).length > 0} />
+                  Signatures
+                </button>
+              </li>
+            </ol>
+          </nav>
+        </aside>
+      </div>
+
+      <Sheet
+        open={confirmDiscard}
+        onClose={() => setConfirmDiscard(false)}
+        title={isRevision ? "Cancel this revision?" : "Discard this draft?"}
+        footer={
+          <div className="flex gap-2">
+            <Button block size="lg" onClick={() => setConfirmDiscard(false)}>
+              Keep editing
+            </Button>
+            <Button block size="lg" variant="danger" onClick={discard}>
+              {isRevision ? "Cancel revision" : "Discard"}
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-[15.5px] leading-relaxed text-ink-2">
+          {isRevision ? "The record stays as it is. Your edits on this phone are removed." : "Everything entered on this phone, including photos and signatures, is removed. This can’t be undone."}
+        </p>
+      </Sheet>
+
+      <Sheet
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        title="Save revision"
+        wide
+        footer={
+          <Button variant="primary" size="lg" block disabled={!reason.trim() || changes.length === 0} loading={submitting} onClick={send} data-testid="confirm-revision">
+            {changes.length === 0 ? "Nothing changed" : `Save version ${(original?.version ?? 1) + 1}`}
+          </Button>
+        }
+      >
+        <label className="block">
+          <span className="mb-2 block text-[15px] font-medium">Reason for the change *</span>
+          <input className="field" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Corrected crew count after payroll check" data-autofocus />
+        </label>
+        <div className="label-mono mt-6 mb-2">{changes.length} changes</div>
+        <ul className="divide-y divide-hair border-y border-hair">
+          {changes.map((c) => (
+            <li key={c.fieldId} className="py-3 text-[14.5px]">
+              <div className="font-semibold">{c.label}</div>
+              <div className="mt-1 grid gap-1 sm:grid-cols-2">
+                <del className="rounded-[8px] bg-bad-wash px-2 py-1 text-[#7a2117] decoration-[#7a2117]/40">{c.before}</del>
+                <ins className="rounded-[8px] bg-ok-wash px-2 py-1 text-[#0f4d31] no-underline">{c.after}</ins>
+              </div>
+            </li>
+          ))}
+        </ul>
+        {willVoid.length > 0 && (
+          <p className="mt-4 flex gap-2 rounded-[12px] bg-warn-wash px-3.5 py-3 text-[14.5px] leading-snug text-[#5f3b03]">
+            <Icon name="alert" size={18} className="mt-0.5 shrink-0" />
+            These signatures will be voided and the record marked as needing signatures: {willVoid.map((s) => s.signerName).join(", ")}.
+          </p>
+        )}
+      </Sheet>
+    </Screen>
+  );
+}
+
+function StepDot({ done, error }: { done: boolean; error: boolean }) {
+  return (
+    <span
+      className={cx(
+        "flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors",
+        done ? "bg-ink text-white" : error ? "shadow-[inset_0_0_0_1.5px_var(--color-bad)]" : "shadow-[inset_0_0_0_1.5px_var(--color-hair-2)]",
+      )}
+    >
+      {done && <Icon name="check" size={13} strokeWidth={2.75} />}
+    </span>
+  );
+}
+
+function SaveState({ saving, savedAt }: { saving: boolean; savedAt: string | null }) {
+  return (
+    <p className="mt-3 flex h-5 items-center gap-1.5 text-[13.5px] text-ink-3" aria-live="polite" data-testid="autosave">
+      {saving ? (
+        <>
+          <Spinner size={13} /> Saving on this phone…
+        </>
+      ) : savedAt ? (
+        <>
+          <Icon name="device" size={15} /> Saved on this phone · {fmtTime(savedAt)}
+        </>
+      ) : null}
+    </p>
+  );
+}
