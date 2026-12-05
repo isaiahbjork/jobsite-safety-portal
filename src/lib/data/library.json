@@ -1,0 +1,394 @@
+[
+  {
+    "id": "doc-safety-manual",
+    "title": "Safety & Health Program Manual",
+    "category": "manual",
+    "description": "The company safety program: responsibilities, site rules, training, inspections and enforcement. 2026 edition.",
+    "file": "safety-manual-2026.pdf",
+    "pages": 2,
+    "updated": "2026-01-12T16:00:00Z",
+    "sections": [
+      [
+        "1. Policy statement",
+        "Every person on a Halvard site has the right to go home in the same condition they arrived. Safety is planned into every task the same way schedule and cost are. No job is so urgent that it cannot be done safely, and every worker has the authority and the duty to stop work they believe is unsafe."
+      ],
+      [
+        "2. Responsibilities",
+        "Division managers own the program for their division and review every recordable incident. Project managers make sure safety is budgeted, scheduled and in every subcontract. Superintendents run the site safety program day to day: the weekly site inspection, orientation of every new worker, and enforcement of site rules. Foremen lead the daily pre-task plan and the weekly toolbox talk with their crews. Every worker follows the rules in this manual, uses the PPE the task requires and reports hazards, injuries and near misses the same shift."
+      ],
+      [
+        "3. Site rules",
+        "Hard hats, safety glasses, high-visibility vests and safety-toe boots are required at all times outside the trailer. Fall protection is required at 6 feet. Ladders extend 3 feet above the landing and are tied off. No one works alone in a trench, confined space or at height. Housekeeping is part of every task and every shift ends with cleanup."
+      ],
+      [
+        "4. Orientation and training",
+        "Everyone receives a jobsite orientation before starting work on a new site, recorded on the Jobsite Orientation form in Halvard Field. Toolbox talks are held weekly by every crew and recorded with crew sign-in. Task-specific training (aerial lifts, forklifts, rigging, fall protection, silica) is verified before the task is assigned."
+      ],
+      [
+        "5. Planning the work",
+        "A Pre Task Plan is completed by each crew at the start of every shift. A Job Hazard Analysis is completed for any new task, any task with high-risk hazards, and any task that changes. Permits are required for hot work, lockout/tagout and crane lifts; each has its own form."
+      ],
+      [
+        "6. Inspections",
+        "Superintendents complete a Site Safety Inspection at least weekly. Any item found at risk gets a corrective action with an owner and a due date. Equipment is inspected by the operator before every shift."
+      ],
+      [
+        "7. Incidents and near misses",
+        "Report every injury, however small, to your foreman immediately and file an Incident Report the same shift. Serious injuries are called in to the safety director at once. Near misses are reported on the Near Miss form; they are how we prevent the next injury, and nobody is disciplined for reporting one."
+      ],
+      [
+        "8. Enforcement",
+        "Willful or repeated violations of site rules result in progressive discipline up to removal from the project. Supervisors who direct or allow unsafe work are held to the same standard."
+      ]
+    ],
+    "size": 5017
+  },
+  {
+    "id": "doc-eap",
+    "title": "Emergency Action Plan",
+    "category": "emergency",
+    "description": "Alarms, evacuation, muster points, who calls 911 and how we account for everyone.",
+    "file": "emergency-action-plan.pdf",
+    "pages": 1,
+    "updated": "2026-03-02T16:00:00Z",
+    "sections": [
+      [
+        "Raising the alarm",
+        "Three long blasts on the air horn means evacuate. Anyone can raise the alarm. Call 911 first, then the superintendent."
+      ],
+      [
+        "Evacuation",
+        "Stop work, make equipment safe if you can do it in seconds, and walk to the muster point printed on every form for your project. Do not go back for tools."
+      ],
+      [
+        "Accounting for everyone",
+        "Foremen take a head count of their crew against the day’s Daily Report and report to the superintendent. Missing persons are reported to the fire department on arrival."
+      ],
+      [
+        "Medical emergencies",
+        "Call 911. Send someone to the gate to meet the ambulance. First aid kits and the AED are in the job trailer. The nearest hospital is printed on every form."
+      ]
+    ],
+    "size": 2520
+  },
+  {
+    "id": "doc-severe-weather",
+    "title": "Severe Weather and Lightning Procedure",
+    "category": "emergency",
+    "description": "When to stop crane, roofing and exterior work for wind, lightning, snow and extreme cold.",
+    "file": "severe-weather-procedure.pdf",
+    "pages": 1,
+    "updated": "2026-04-20T16:00:00Z",
+    "sections": [
+      [
+        "Lightning",
+        "Stop all exterior and elevated work when lightning is within 10 miles (30-30 rule). Resume 30 minutes after the last strike."
+      ],
+      [
+        "Wind",
+        "Crane lifts stop at the limit in the lift plan, never above the manufacturer’s limit. Decking and roofing stop at sustained 25 mph."
+      ],
+      [
+        "Snow and ice",
+        "Clear and salt access routes, decks and ladders before work. Snow load on temporary structures is checked by the superintendent."
+      ],
+      [
+        "Extreme cold",
+        "Below 0°F wind chill, warm-up breaks every hour in a heated space. Watch each other for signs of frostbite and hypothermia."
+      ]
+    ],
+    "size": 2549
+  },
+  {
+    "id": "doc-incident-flow",
+    "title": "Injury Reporting Flowchart",
+    "category": "emergency",
+    "description": "Who to call, in what order, for first aid, medical treatment and serious injuries.",
+    "file": "injury-reporting-flowchart.pdf",
+    "pages": 1,
+    "updated": "2026-02-09T16:00:00Z",
+    "sections": [
+      [
+        "First aid",
+        "Treat on site. Tell your foreman. File an Incident Report before the end of the shift."
+      ],
+      [
+        "Medical treatment",
+        "Foreman drives or arranges transport to the occupational clinic. Call HR & Safety. Incident Report the same shift."
+      ],
+      [
+        "Serious injury",
+        "Call 911. Call the superintendent and the safety director. Preserve the scene. OSHA is notified within 24 hours (8 hours for a fatality) by the safety director."
+      ]
+    ],
+    "size": 2262
+  },
+  {
+    "id": "doc-ppe-policy",
+    "title": "Personal Protective Equipment Policy",
+    "category": "policy",
+    "description": "Minimum PPE on every site and task-specific requirements.",
+    "file": "ppe-policy.pdf",
+    "pages": 1,
+    "updated": "2025-11-03T16:00:00Z",
+    "sections": [
+      [
+        "Minimum PPE",
+        "Hard hat, safety glasses with side shields, Class 2 high-visibility vest or shirt, safety-toe boots, and work gloves available at all times."
+      ],
+      [
+        "Task-specific",
+        "Face shields for grinding and chipping. Hearing protection above 85 dB. Respirators per the silica exposure control plan. Fall harnesses inspected before every use."
+      ],
+      [
+        "Supply and replacement",
+        "The company supplies PPE at no cost. Damaged PPE is replaced the same day from the job trailer."
+      ]
+    ],
+    "size": 2291
+  },
+  {
+    "id": "doc-stop-work",
+    "title": "Stop Work Authority",
+    "category": "policy",
+    "description": "Every worker can stop any task they believe is unsafe, with no retaliation.",
+    "file": "stop-work-authority.pdf",
+    "pages": 1,
+    "updated": "2025-06-16T16:00:00Z",
+    "sections": [
+      [
+        "Policy",
+        "Any employee or subcontractor worker may stop work when they see an unsafe act or condition. Work restarts only when the hazard is controlled and the supervisor agrees."
+      ],
+      [
+        "No retaliation",
+        "Nobody will be disciplined for using stop-work authority in good faith. Retaliation is grounds for dismissal."
+      ]
+    ],
+    "size": 2090
+  },
+  {
+    "id": "doc-drug-alcohol",
+    "title": "Drug and Alcohol Policy",
+    "category": "policy",
+    "description": "Testing, reasonable suspicion and the employee assistance program.",
+    "file": "drug-and-alcohol-policy.pdf",
+    "pages": 1,
+    "updated": "2025-01-06T16:00:00Z",
+    "sections": [
+      [
+        "Policy",
+        "Working under the influence of alcohol, illegal drugs or impairing medication is prohibited on every site."
+      ],
+      [
+        "Testing",
+        "Pre-employment, post-incident, reasonable suspicion and random testing as allowed by law and project requirements."
+      ],
+      [
+        "Getting help",
+        "The employee assistance program is free and confidential. Asking for help before a violation is not grounds for discipline."
+      ]
+    ],
+    "size": 2186
+  },
+  {
+    "id": "doc-phone-driving",
+    "title": "Mobile Devices and Driving",
+    "category": "policy",
+    "description": "Hands-free only while driving company vehicles; no phones while operating equipment.",
+    "file": "mobile-devices-and-driving.pdf",
+    "pages": 1,
+    "updated": "2025-08-11T16:00:00Z",
+    "sections": [
+      [
+        "Driving",
+        "No handheld phone use while driving a company vehicle or on company business. Pull over to fill in forms."
+      ],
+      [
+        "Equipment",
+        "No phone use while operating equipment or in the swing radius of operating equipment."
+      ]
+    ],
+    "size": 2008
+  },
+  {
+    "id": "doc-sds-cement",
+    "title": "SDS: Portland Cement",
+    "category": "sds",
+    "description": "Alkaline dust; skin burns and eye damage when wet. Contains crystalline silica.",
+    "file": "sds-portland-cement.pdf",
+    "pages": 1,
+    "updated": "2025-09-15T16:00:00Z",
+    "sections": [
+      [
+        "Section 2: Hazards",
+        "Causes serious eye damage and skin burns when wet. May cause an allergic skin reaction. Contains respirable crystalline silica; inhalation over time can damage the lungs."
+      ],
+      [
+        "Section 4: First aid",
+        "Eyes: rinse with clean water for at least 15 minutes and get medical attention. Skin: wash with cool water; get medical attention for burns. Inhalation: move to fresh air."
+      ],
+      [
+        "Section 8: Exposure controls and PPE",
+        "Alkali-resistant gloves, safety glasses or goggles, long sleeves, waterproof boots when working with wet concrete. Respirator per the silica plan when dust is generated."
+      ]
+    ],
+    "size": 2382
+  },
+  {
+    "id": "doc-sds-acetylene",
+    "title": "SDS: Acetylene",
+    "category": "sds",
+    "description": "Extremely flammable gas under pressure. Store upright, away from oxygen cylinders.",
+    "file": "sds-acetylene.pdf",
+    "pages": 1,
+    "updated": "2025-09-15T16:00:00Z",
+    "sections": [
+      [
+        "Section 2: Hazards",
+        "Extremely flammable gas. Contains gas under pressure; may explode if heated. May form explosive mixtures with air."
+      ],
+      [
+        "Section 7: Handling and storage",
+        "Store and use cylinders upright and secured. Keep at least 20 ft from oxygen cylinders or separated by a 5 ft, half-hour fire-rated barrier. Never use above 15 psig."
+      ],
+      [
+        "Section 5: Fire fighting",
+        "Do not extinguish a leaking gas fire unless the leak can be stopped safely. Cool cylinders with water from a protected position."
+      ]
+    ],
+    "size": 2327
+  },
+  {
+    "id": "doc-sds-diesel",
+    "title": "SDS: Diesel Fuel",
+    "category": "sds",
+    "description": "Combustible liquid; skin and aspiration hazard. Refuel equipment with the engine off.",
+    "file": "sds-diesel-fuel.pdf",
+    "pages": 1,
+    "updated": "2025-09-15T16:00:00Z",
+    "sections": [
+      [
+        "Section 2: Hazards",
+        "Combustible liquid and vapor. May be fatal if swallowed and enters airways. Causes skin irritation. Suspected of causing cancer with prolonged skin contact."
+      ],
+      [
+        "Section 6: Spills",
+        "Stop the source if safe. Contain with absorbent socks and pads from the spill kit. Report spills to the superintendent."
+      ],
+      [
+        "Section 8: PPE",
+        "Nitrile gloves and safety glasses when refueling or handling."
+      ]
+    ],
+    "size": 2257
+  },
+  {
+    "id": "doc-sds-form-release",
+    "title": "SDS: Concrete Form Release Agent",
+    "category": "sds",
+    "description": "Petroleum-based release oil; slip and skin irritation hazard.",
+    "file": "sds-form-release.pdf",
+    "pages": 1,
+    "updated": "2025-09-15T16:00:00Z",
+    "sections": [
+      [
+        "Section 2: Hazards",
+        "May cause skin and eye irritation. Spray mist may irritate the respiratory tract. Oily surfaces are a slip hazard."
+      ],
+      [
+        "Section 8: PPE",
+        "Chemical-resistant gloves and safety glasses. Use a low-pressure sprayer and keep others clear of the mist."
+      ]
+    ],
+    "size": 2095
+  },
+  {
+    "id": "doc-sds-joint-compound",
+    "title": "SDS: Joint Compound (Ready Mix)",
+    "category": "sds",
+    "description": "Dust when sanding may contain crystalline silica. Use vacuum sanders.",
+    "file": "sds-joint-compound.pdf",
+    "pages": 1,
+    "updated": "2025-09-15T16:00:00Z",
+    "sections": [
+      [
+        "Section 2: Hazards",
+        "Dust from sanding may irritate eyes and the respiratory tract. May contain small amounts of crystalline silica."
+      ],
+      [
+        "Section 8: PPE",
+        "Vacuum sanding equipment or an N95 respirator when dry sanding; safety glasses."
+      ]
+    ],
+    "size": 2072
+  },
+  {
+    "id": "doc-sds-spray-foam",
+    "title": "SDS: Two-Part Spray Foam Insulation",
+    "category": "sds",
+    "description": "Isocyanates; respiratory sensitizer. Applicators only, with supplied-air respirators.",
+    "file": "sds-spray-foam.pdf",
+    "pages": 1,
+    "updated": "2025-09-15T16:00:00Z",
+    "sections": [
+      [
+        "Section 2: Hazards",
+        "May cause allergy or asthma symptoms or breathing difficulties if inhaled. May cause an allergic skin reaction. Causes eye irritation."
+      ],
+      [
+        "Section 8: PPE",
+        "Applicators: supplied-air respirator, full-body coverall, chemical-resistant gloves. Others stay out of the spray area until the re-entry time on the product label."
+      ]
+    ],
+    "size": 2224
+  },
+  {
+    "id": "doc-fall-card",
+    "title": "Fall Protection Quick Card",
+    "category": "training",
+    "description": "Six feet, 100% tie-off, anchors and clearance on one page.",
+    "file": "fall-protection-quick-card.pdf",
+    "pages": 1,
+    "updated": "2026-05-04T16:00:00Z",
+    "sections": [
+      [
+        "When",
+        "Fall protection is required at 6 feet or more above a lower level, at any height over dangerous equipment, and on all scaffolds over 10 feet."
+      ],
+      [
+        "How",
+        "Guardrails and covers first. Personal fall arrest second: full-body harness, shock-absorbing lanyard or SRL, anchor rated for 5,000 lb."
+      ],
+      [
+        "Clearance",
+        "Lanyard length + 3.5 ft deceleration + your height + 3 ft safety margin. If you don’t have the clearance, use an SRL."
+      ]
+    ],
+    "size": 2270
+  },
+  {
+    "id": "doc-silica-plan",
+    "title": "Silica Exposure Control Plan",
+    "category": "training",
+    "description": "Table 1 tasks, engineering controls and respirator requirements.",
+    "file": "silica-exposure-control-plan.pdf",
+    "pages": 1,
+    "updated": "2026-02-23T16:00:00Z",
+    "sections": [
+      [
+        "Tasks covered",
+        "Saw cutting, coring, grinding, chipping, jackhammering and drilling concrete, block, brick and stone; sanding joint compound."
+      ],
+      [
+        "Controls",
+        "Water delivery or shroud and HEPA vacuum on every tool. No dry sweeping or compressed air. Restrict access to the work area."
+      ],
+      [
+        "Respirators",
+        "As listed in Table 1 for the task and duration. Fit testing annually."
+      ]
+    ],
+    "size": 2218
+  }
+]
