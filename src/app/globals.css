@@ -1,0 +1,261 @@
+@import "tailwindcss";
+
+/* Halvard Field design tokens.
+   Light, high-contrast paper for sunlight; one safety orange, used sparingly. */
+@theme {
+  --color-paper: #f6f5f1;
+  --color-paper-2: #efede7;
+  --color-surface: #ffffff;
+  --color-ink: #141518;
+  --color-ink-2: #3a3d43;
+  --color-ink-3: #64676e;
+  --color-ink-4: #9a9ca1;
+  --color-hair: #e2dfd8;
+  --color-hair-2: #cfcbc2;
+  --color-accent: #f2601d;
+  --color-accent-2: #e2510f;
+  --color-accent-ink: #a9410c;
+  --color-accent-wash: #fdeee5;
+  --color-ok: #17734a;
+  --color-ok-wash: #e4f1e9;
+  --color-warn: #955c06;
+  --color-warn-wash: #fbf0d9;
+  --color-bad: #b9372a;
+  --color-bad-wash: #fae8e5;
+  --color-sky: #2c58cf;
+  --color-sky-wash: #e8eefc;
+  --color-night: #16181b;
+
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --shadow-lift: 0 1px 0 rgba(20, 21, 24, 0.04), 0 8px 24px -12px rgba(20, 21, 24, 0.18);
+  --shadow-sheet: 0 -1px 0 rgba(20, 21, 24, 0.06), 0 -24px 48px -24px rgba(20, 21, 24, 0.28);
+  --shadow-pop: 0 0 0 1px rgba(20, 21, 24, 0.06), 0 18px 40px -18px rgba(20, 21, 24, 0.35);
+}
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --nav-h: 68px;
+  color-scheme: light;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  background: var(--color-paper);
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+::selection {
+  background: var(--color-accent-wash);
+  color: var(--color-ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+/* Numbers line up in tables and timestamps. */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.label-mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-3);
+}
+
+/* Press feedback for big field buttons. */
+.press {
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
+}
+.press:active {
+  transform: scale(0.97);
+}
+
+/* Inputs: white, hairline, no grey fills. */
+.field {
+  width: 100%;
+  min-height: 52px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-hair-2);
+  border-radius: 12px;
+  padding: 13px 15px;
+  font-size: 17px;
+  line-height: 1.35;
+  color: var(--color-ink);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+  appearance: none;
+}
+.field::placeholder {
+  color: var(--color-ink-4);
+}
+.field:hover {
+  border-color: #b9b5ab;
+}
+.field:focus {
+  outline: none;
+  border-color: var(--color-ink);
+  box-shadow: 0 0 0 1px var(--color-ink);
+}
+.field[aria-invalid="true"] {
+  border-color: var(--color-bad);
+  box-shadow: 0 0 0 1px var(--color-bad);
+}
+.field:disabled,
+.field[readonly] {
+  background: transparent;
+  color: var(--color-ink-2);
+}
+textarea.field {
+  min-height: 112px;
+  resize: vertical;
+}
+select.field {
+  padding-right: 44px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke='%23141518' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 9.5 12 15l5.5-5.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+.field-sm {
+  min-height: 40px;
+  padding: 8px 12px;
+  font-size: 15px;
+  border-radius: 10px;
+}
+select.field-sm {
+  padding-right: 36px;
+  background-position: right 8px center;
+}
+
+@media (min-width: 1024px) {
+  .field {
+    font-size: 15.5px;
+    min-height: 46px;
+    padding: 11px 14px;
+  }
+  textarea.field {
+    min-height: 96px;
+  }
+}
+
+/* Hairline rules that survive on retina. */
+.hair-b {
+  box-shadow: inset 0 -1px 0 var(--color-hair);
+}
+.hair-t {
+  box-shadow: inset 0 1px 0 var(--color-hair);
+}
+
+/* Scrollbars on desktop office screens. */
+@media (pointer: fine) {
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: #cfcbc2 transparent;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Skeleton shimmer, quiet. */
+@keyframes shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+.skeleton {
+  background: linear-gradient(90deg, #ecebe6 0%, #f4f3ef 50%, #ecebe6 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+  border-radius: 8px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.pulse-dot {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: rise 360ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+/* Standalone (installed) mode: respect the notch. */
+.pt-safe {
+  padding-top: var(--safe-top);
+}
+.pb-safe {
+  padding-bottom: var(--safe-bottom);
+}

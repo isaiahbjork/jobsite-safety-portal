@@ -1,0 +1,141 @@
+"use client";
+
+import { AnimatePresence, motion } from "motion/react";
+import { useState } from "react";
+import { useApp } from "@/lib/app/store";
+import { describeItem, type OutboxItem } from "@/lib/sync/engine";
+import { Icon } from "./icons";
+import { Button, Empty, Sheet, Spinner, cx, relTime } from "./ui";
+
+export type SyncState = "saved" | "syncing" | "synced" | "failed" | "draft";
+
+export function itemState(item: Pick<OutboxItem, "status">): SyncState {
+  return item.status === "pending" ? "saved" : item.status;
+}
+
+const STATE: Record<SyncState, { label: string; icon: string; cls: string }> = {
+  draft: { label: "Draft on device", icon: "device", cls: "bg-ink/[0.06] text-ink-2" },
+  saved: { label: "Saved on device", icon: "device", cls: "bg-warn-wash text-warn" },
+  syncing: { label: "Syncing", icon: "cloud-up", cls: "bg-sky-wash text-sky" },
+  synced: { label: "Synced", icon: "cloud-check", cls: "bg-ok-wash text-ok" },
+  failed: { label: "Sync failed", icon: "alert", cls: "bg-bad-wash text-bad" },
+};
+
+/** Per-form sync badge. */
+export function SyncBadge({ state, label, className }: { state: SyncState; label?: string; className?: string }) {
+  const s = STATE[state];
+  return (
+    <span data-sync-state={state} className={cx("inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-semibold whitespace-nowrap", s.cls, className)}>
+      {state === "syncing" ? <Spinner size={13} /> : <Icon name={s.icon} size={14} strokeWidth={2} />}
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span key={label ?? s.label} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.18 }}>
+          {label ?? s.label}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+}
+
+/** Global indicator in the top bar / sidebar. Tapping opens the outbox. */
+export function SyncIndicator({ compact }: { compact?: boolean }) {
+  const { sync } = useApp();
+  const [open, setOpen] = useState(false);
+  const waiting = sync.pending + sync.syncing;
+
+  let tone = "text-ink-3";
+  let icon = "cloud-check";
+  let text = "All synced";
+  if (!sync.online) {
+    tone = waiting ? "text-warn bg-warn-wash" : "text-ink-2 bg-ink/[0.06]";
+    icon = "cloud-off";
+    text = waiting ? `Offline · ${waiting} on device` : "Offline";
+  } else if (sync.syncing || (sync.flushing && waiting)) {
+    tone = "text-sky bg-sky-wash";
+    icon = "cloud-up";
+    text = `Syncing ${waiting}`;
+  } else if (sync.failed) {
+    tone = "text-bad bg-bad-wash";
+    icon = "alert";
+    text = `${sync.failed} not synced`;
+  } else if (sync.pending) {
+    tone = "text-warn bg-warn-wash";
+    icon = "device";
+    text = `${sync.pending} waiting`;
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        data-testid="sync-indicator"
+        data-online={sync.online}
+        data-pending={waiting}
+        aria-label={`Sync status: ${text}. Open outbox.`}
+        className={cx("press inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13.5px] font-semibold whitespace-nowrap", tone, tone === "text-ink-3" && "hover:bg-ink/[0.05]")}
+      >
+        {sync.syncing ? <Spinner size={16} /> : <Icon name={icon} size={18} strokeWidth={1.9} />}
+        <span className={cx(compact && "sr-only sm:not-sr-only")}>{text}</span>
+      </button>
+      <OutboxSheet open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+export function OutboxSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { sync, engine } = useApp();
+  const items = sync.items;
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Sync"
+      footer={
+        <Button variant="primary" block size="lg" icon="refresh" onClick={() => engine?.flush("manual")} disabled={!sync.online || (!sync.pending && !sync.failed)}>
+          {sync.online ? "Sync now" : "Waiting for signal"}
+        </Button>
+      }
+    >
+      <div className="mb-4 flex items-center gap-3 rounded-[14px] bg-surface px-4 py-3.5 shadow-[0_0_0_1px_var(--color-hair)]">
+        <Icon name={sync.online ? "wifi" : "cloud-off"} size={22} className={sync.online ? "text-ok" : "text-warn"} />
+        <div className="text-[15px] leading-snug">
+          <div className="font-semibold">{sync.online ? "Connected" : "No signal"}</div>
+          <div className="text-ink-3">
+            {sync.online
+              ? sync.lastSyncedAt
+                ? `Last sync ${relTime(sync.lastSyncedAt)}`
+                : "Nothing to send"
+              : "Forms are saved on this phone and send themselves when you’re back in range."}
+          </div>
+        </div>
+      </div>
+      {items.length === 0 ? (
+        <Empty icon="cloud-check" title="Outbox is empty">
+          Forms you submit show here until the office has them.
+        </Empty>
+      ) : (
+        <ul className="divide-y divide-hair border-y border-hair">
+          {items.map((i) => (
+            <li key={i.id} className="flex items-center gap-3 py-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[15.5px] font-semibold">{i.label}</div>
+                <div className="tnum truncate text-[13.5px] text-ink-3">
+                  {i.kind === "revision" ? "Revision · " : i.kind === "signature" ? "Signatures · " : ""}
+                  {i.status === "synced" && i.syncedAt ? `Sent ${relTime(i.syncedAt)}` : `Saved ${relTime(i.createdAt)}`}
+                  {i.attempts > 0 && i.status !== "synced" ? ` · ${i.attempts} ${i.attempts === 1 ? "try" : "tries"}` : ""}
+                </div>
+              </div>
+              {i.status === "failed" ? (
+                <button onClick={() => engine?.retry(i.id)} className="press rounded-full" aria-label="Retry">
+                  <SyncBadge state="failed" label={i.rejected ? "Not accepted · retry" : "Failed · retry"} />
+                </button>
+              ) : (
+                <SyncBadge state={itemState(i)} label={i.status === "pending" ? describeItem(i) : undefined} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Sheet>
+  );
+}
