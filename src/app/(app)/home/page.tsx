@@ -64,8 +64,8 @@ export default function HomePage() {
 
   if (!me) return null;
   return (
-    <Screen title="Home" hideTitleOnDesktop>
-      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-14">
+    <Screen title="Home" hideTitleOnDesktop wide>
+      <div className="mx-auto max-w-[1180px] lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-16">
         <div className="min-w-0">
           <section className="pt-3 lg:pt-2">
             <div className="label-mono">{now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</div>

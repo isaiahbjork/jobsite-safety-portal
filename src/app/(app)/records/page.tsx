@@ -150,7 +150,7 @@ export default function RecordsPage() {
       <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
           <Icon name="search" size={20} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-4" />
-          <input className="field pl-11" placeholder="Search project, number, person, form" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search records" type="search" />
+          <input className="field pl-11" placeholder="Search records" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search records" type="search" />
         </div>
         <div className="flex gap-2">
           <select className="field min-w-0 flex-1 sm:w-[300px] sm:flex-none" value={f.projectId} onChange={(e) => setF({ ...f, projectId: e.target.value })} aria-label="Project" data-testid="records-project">
@@ -194,7 +194,7 @@ export default function RecordsPage() {
         </div>
       )}
 
-      <div className="mt-8 lg:grid lg:grid-cols-[340px_minmax(0,1fr)] lg:gap-12">
+      <div className="mt-8 lg:grid lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[320px_minmax(0,1fr)] xl:gap-12">
         {/* Calendar */}
         <section aria-label="Calendar" className={cx(ranged && "opacity-50")}>
           <div className="flex items-center justify-between gap-2">
@@ -262,16 +262,23 @@ export default function RecordsPage() {
           ) : (
             <>
               {/* Desktop table */}
-              <table className="hidden w-full text-left text-[14.5px] lg:table" data-testid="records-table">
+              <table className="hidden w-full table-fixed text-left text-[14.5px] lg:table" data-testid="records-table">
+                <colgroup>
+                  <col className="w-11" />
+                  <col className="w-[68px]" />
+                  <col />
+                  <col className="w-[34%]" />
+                  <col className="w-[150px]" />
+                  <col className="w-12" />
+                </colgroup>
                 <thead>
                   <tr className="label-mono h-10 [&>th]:font-medium">
-                    <th className="w-10" />
+                    <th />
                     <th>Date</th>
                     <th>Form</th>
-                    <th>Project</th>
-                    <th>Submitted by</th>
+                    <th>Project · by</th>
                     <th>Status</th>
-                    <th className="w-24 text-right">PDF</th>
+                    <th className="sr-only">PDF</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hair border-y border-hair">
@@ -284,18 +291,18 @@ export default function RecordsPage() {
                           <RowCheck on={on} onChange={() => toggle(r.id)} label={`Select ${t?.name} ${r.formDate}`} />
                         </td>
                         <td className="tnum whitespace-nowrap text-ink-2">{fmtDate(r.formDate)}</td>
-                        <td className="max-w-[320px] pr-4">
+                        <td className="pr-5">
                           <Link href={`/forms/view/?id=${r.id}`} className="block truncate font-semibold" onClick={(e) => e.stopPropagation()}>
                             {t?.name}
                           </Link>
                           <span className="block truncate text-[13px] text-ink-3">{t ? summarize(t, r.values, lookups) : ""}</span>
                         </td>
-                        <td className="max-w-[260px] pr-4">
+                        <td className="pr-4">
                           <span className="block truncate">
                             <span className="font-mono text-[13px] text-ink-3">{r.context.project.number}</span> {r.context.project.name}
                           </span>
+                          <span className="block truncate text-[13px] text-ink-3">{r.submittedByName}</span>
                         </td>
-                        <td className="whitespace-nowrap text-ink-2">{r.submittedByName}</td>
                         <td>
                           <span className="flex items-center gap-1.5">
                             {r.status === "complete" ? <Pill tone="ok">Complete</Pill> : <Pill tone="warn">Needs signatures</Pill>}
