@@ -2,7 +2,7 @@ import type { FormTemplate } from "../schema";
 
 export const hotWork: FormTemplate = {
   id: "hot-work",
-  version: 2,
+  version: 3,
   code: "HWP",
   name: "Hot Work Permit",
   category: "permit",
@@ -38,6 +38,7 @@ export const hotWork: FormTemplate = {
         {
           id: "precautions",
           type: "checklist",
+          required: true,
           label: "Before work starts",
           labels: { pass: "Yes", fail: "No", na: "N/A" },
           noteOnFail: true,
@@ -75,7 +76,7 @@ export const hotWork: FormTemplate = {
 
 export const loto: FormTemplate = {
   id: "loto",
-  version: 2,
+  version: 3,
   code: "LOTO",
   name: "Lockout/Tagout",
   category: "permit",

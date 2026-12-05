@@ -19,13 +19,32 @@ export interface FieldEnv {
   assigned: string[];
   topics: ToolboxTopic[];
   addFiles: (field: Field, files: File[], kind: "photo" | "file") => Promise<void>;
+  /** Store photos for a checklist item; returns the new attachment ids. */
+  capture: (fieldKey: string, files: File[]) => Promise<string[]>;
   removeAttachment: (id: string) => void;
 }
 
-export function FieldInput({ field, value, onChange, error, env }: { field: Field; value: unknown; onChange: (v: unknown) => void; error?: string | null; env: FieldEnv }) {
+export function FieldInput({
+  field,
+  value,
+  onChange,
+  error,
+  env,
+  sectionTitle,
+}: {
+  field: Field;
+  value: unknown;
+  onChange: (v: unknown) => void;
+  error?: string | null;
+  env: FieldEnv;
+  sectionTitle?: string;
+}) {
   const id = `f-${field.id}`;
+  const described = error || field.help ? `${id}-msg` : undefined;
+  // A checklist that is the whole section doesn't need its title printed twice.
+  const label = sectionTitle && field.label.toLowerCase() === sectionTitle.toLowerCase() ? <span className="sr-only">{field.label}</span> : field.label;
   const shell = (children: React.ReactNode, trailing?: React.ReactNode) => (
-    <FieldShell id={field.id} label={field.label} help={field.help} error={error} required={field.required} htmlFor={id} trailing={trailing}>
+    <FieldShell id={field.id} label={label} help={field.help} error={error} required={field.required && typeof label === "string"} htmlFor={id} trailing={trailing}>
       {children}
     </FieldShell>
   );
@@ -57,6 +76,7 @@ export function FieldInput({ field, value, onChange, error, env }: { field: Fiel
           placeholder={field.placeholder}
           maxLength={field.maxLength}
           aria-invalid={!!error || undefined}
+          aria-describedby={described}
           onChange={(e) => onChange(e.target.value)}
           autoComplete="off"
         />,
@@ -72,28 +92,13 @@ export function FieldInput({ field, value, onChange, error, env }: { field: Fiel
           placeholder={field.placeholder}
           maxLength={field.maxLength}
           aria-invalid={!!error || undefined}
+          aria-describedby={described}
           onChange={(e) => onChange(e.target.value)}
         />,
       );
 
     case "number":
-      return shell(
-        <div className="relative">
-          <input
-            id={id}
-            className="field tnum"
-            style={field.unit ? { paddingRight: 56 } : undefined}
-            inputMode="decimal"
-            value={typeof value === "number" ? String(value) : ((value as string) ?? "")}
-            aria-invalid={!!error || undefined}
-            onChange={(e) => {
-              const raw = e.target.value.replace(/[^\d.-]/g, "");
-              onChange(raw === "" ? undefined : Number.isNaN(Number(raw)) ? raw : Number(raw));
-            }}
-          />
-          {field.unit && <span className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[15px] text-ink-3">{field.unit}</span>}
-        </div>,
-      );
+      return shell(<NumberInput id={id} field={field} value={value} onChange={onChange} invalid={!!error} described={described} />);
 
     case "date":
     case "time":
@@ -105,13 +110,14 @@ export function FieldInput({ field, value, onChange, error, env }: { field: Fiel
           className="field tnum"
           value={(value as string) ?? ""}
           aria-invalid={!!error || undefined}
+          aria-describedby={described}
           onChange={(e) => onChange(e.target.value)}
         />,
       );
 
     case "select":
       return shell(
-        <select id={id} className="field" value={(value as string) ?? ""} aria-invalid={!!error || undefined} onChange={(e) => onChange(e.target.value || undefined)}>
+        <select id={id} className="field" value={(value as string) ?? ""} aria-invalid={!!error || undefined} aria-describedby={described} onChange={(e) => onChange(e.target.value || undefined)}>
           <option value="">Choose…</option>
           {field.options.map((o) => (
             <option key={o.value} value={o.value}>
@@ -128,7 +134,7 @@ export function FieldInput({ field, value, onChange, error, env }: { field: Fiel
           value={(value as string) ?? null}
           options={field.options}
           onChange={onChange}
-          columns={field.options.length <= 3 ? field.options.length : field.options.length === 4 ? 2 : 1}
+          columns={field.options.length <= 3 ? field.options.length : 2}
           invalid={!!error}
         />,
       );
@@ -151,7 +157,7 @@ export function FieldInput({ field, value, onChange, error, env }: { field: Fiel
       return shell(<Chips label={field.label} value={(value as string[]) ?? []} options={field.options} onChange={onChange} />);
 
     case "checklist":
-      return shell(<Checklist field={field} value={(value as Record<string, ChecklistAnswer>) ?? {}} onChange={onChange} invalid={!!error} />);
+      return shell(<Checklist field={field} value={(value as Record<string, ChecklistAnswer>) ?? {}} onChange={onChange} invalid={!!error} env={env} />);
 
     case "table":
       return shell(<TableInput field={field} rows={(value as TableRow[]) ?? []} onChange={onChange} />);
@@ -195,13 +201,80 @@ export function FieldInput({ field, value, onChange, error, env }: { field: Fiel
   }
 }
 
+/** Keeps what was typed ("7.", "-", "0.0") while editing; stores a number once it parses. */
+function NumberInput({
+  id,
+  field,
+  value,
+  onChange,
+  invalid,
+  described,
+}: {
+  id: string;
+  field: Field & { type: "number" };
+  value: unknown;
+  onChange: (v: unknown) => void;
+  invalid: boolean;
+  described?: string;
+}) {
+  const [text, setText] = useState(typeof value === "number" ? String(value) : "");
+  useEffect(() => {
+    // Sync when the value changes from outside (reload, revision), not while typing.
+    if (typeof value === "number" && Number(text) !== value) setText(String(value));
+    if (value === undefined && text !== "" && !/^-?\.?$/.test(text)) setText("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  const step = field.step ?? 1;
+  const bump = (d: number) => {
+    const n = (typeof value === "number" ? value : 0) + d;
+    const clamped = Math.min(field.max ?? Infinity, Math.max(field.min ?? -Infinity, Math.round(n / step) * step));
+    setText(String(clamped));
+    onChange(clamped);
+  };
+  const stepper = field.step !== undefined && field.step < 1;
+  return (
+    <div className="flex gap-2">
+      {stepper && (
+        <button type="button" aria-label={`Decrease ${field.label}`} onClick={() => bump(-step)} className="press flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[12px] bg-surface shadow-[inset_0_0_0_1.5px_var(--color-hair-2)]">
+          <Icon name="minus" size={22} />
+        </button>
+      )}
+      <div className="relative min-w-0 flex-1">
+        <input
+          id={id}
+          className={cx("field tnum", stepper && "text-center")}
+          style={field.unit ? { paddingRight: 56 } : undefined}
+          inputMode="decimal"
+          value={text}
+          aria-invalid={invalid || undefined}
+          aria-describedby={described}
+          onChange={(e) => {
+            const raw = e.target.value.replace(",", ".").replace(/[^\d.-]/g, "");
+            setText(raw);
+            if (raw === "" || raw === "-" || raw === ".") return onChange(undefined);
+            const n = Number(raw);
+            if (!Number.isNaN(n)) onChange(n);
+          }}
+          onBlur={() => typeof value === "number" && setText(String(value))}
+        />
+        {field.unit && <span className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[15px] text-ink-3">{field.unit}</span>}
+      </div>
+      {stepper && (
+        <button type="button" aria-label={`Increase ${field.label}`} onClick={() => bump(step)} className="press flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[12px] bg-surface shadow-[inset_0_0_0_1.5px_var(--color-hair-2)]">
+          <Icon name="plus" size={22} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Count({ n }: { n: number }) {
   return <span className="tnum text-[13px] text-ink-4">{n} selected</span>;
 }
 
 /* ---------- checklist ---------- */
 
-function Checklist({ field, value, onChange, invalid }: { field: ChecklistField; value: Record<string, ChecklistAnswer>; onChange: (v: unknown) => void; invalid: boolean }) {
+function Checklist({ field, value, onChange, invalid, env }: { field: ChecklistField; value: Record<string, ChecklistAnswer>; onChange: (v: unknown) => void; invalid: boolean; env: FieldEnv }) {
   const labels = checklistLabels(field);
   const opts = [
     { value: "pass" as const, label: labels.pass },
@@ -230,7 +303,7 @@ function Checklist({ field, value, onChange, invalid }: { field: ChecklistField;
                   name={item.label}
                   value={a.r}
                   options={opts}
-                  size="md"
+                  size="lg"
                   tones={{ pass: "ok", fail: "bad" }}
                   invalid={invalid && !a.r}
                   onChange={(r) => set(item.id, { ...a, r })}
@@ -246,6 +319,7 @@ function Checklist({ field, value, onChange, invalid }: { field: ChecklistField;
                     onChange={(e) => set(item.id, { ...a, note: e.target.value })}
                   />
                 )}
+                {a.r === "fail" && <ItemPhotos fieldKey={`${field.id}.${item.id}`} ids={a.photos ?? []} env={env} onChange={(photos) => set(item.id, { ...a, photos })} />}
               </div>
             </li>
           );
@@ -258,6 +332,57 @@ function Checklist({ field, value, onChange, invalid }: { field: ChecklistField;
           onClick={() => onChange({ ...value, ...Object.fromEntries(unanswered.map((i) => [i.id, { r: "pass" }])) })}
         >
           <Icon name="check" size={18} strokeWidth={2.2} /> Mark {unanswered.length} remaining {labels.pass.toLowerCase()}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ItemPhotos({ fieldKey, ids, env, onChange }: { fieldKey: string; ids: string[]; env: FieldEnv; onChange: (ids: string[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const items = ids.map((id) => env.attachments.find((x) => x.id === id)).filter(Boolean) as Attachment[];
+  return (
+    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      {items.map((a) => (
+        <div key={a.id} className="relative h-16 w-16">
+          <Thumb a={a} className="h-16 w-16" />
+          <button
+            type="button"
+            aria-label={`Remove ${a.name}`}
+            onClick={() => {
+              env.removeAttachment(a.id);
+              onChange(ids.filter((x) => x !== a.id));
+            }}
+            className="absolute -top-2 -right-2 flex h-8 w-8 items-center justify-center rounded-full bg-ink text-white ring-2 ring-paper"
+          >
+            <Icon name="close" size={15} />
+          </button>
+        </div>
+      ))}
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        aria-label="Photo of this item"
+        onChange={async (e) => {
+          const files = [...(e.target.files ?? [])];
+          if (!files.length) return;
+          setBusy(true);
+          const added = await env.capture(fieldKey, files);
+          onChange([...ids, ...added]);
+          setBusy(false);
+          e.target.value = "";
+        }}
+      />
+      {ids.length < 4 && (
+        <button
+          type="button"
+          onClick={() => input.current?.click()}
+          className="press inline-flex h-12 items-center gap-2 rounded-[12px] px-3.5 text-[15px] font-semibold text-ink shadow-[inset_0_0_0_1.5px_var(--color-hair-2)]"
+        >
+          {busy ? <Spinner size={18} /> : <Icon name="camera" size={20} />} {ids.length ? "Another photo" : "Photo"}
         </button>
       )}
     </div>
@@ -285,15 +410,15 @@ function TableInput({ field, rows, onChange }: { field: TableField; rows: TableR
                   <Icon name="trash" size={19} />
                 </button>
               </div>
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 {field.columns.map((c) => (
-                  <label key={c.id} className={cx("block min-w-0", field.columns.length % 2 === 1 && c === field.columns[0] && "sm:col-span-2")}>
+                  <label key={c.id} className={cx("block min-w-0", c.type !== "number" && "col-span-2 sm:col-span-1", field.columns.length % 2 === 1 && c === field.columns[0] && "sm:col-span-2")}>
                     <span className="mb-1 block text-[13px] font-medium text-ink-3">
                       {c.label}
                       {c.required && <span className="text-accent-ink"> *</span>}
                     </span>
                     {c.type === "select" ? (
-                      <select className="field field-sm" value={row[c.id] ?? ""} onChange={(e) => update(i, { [c.id]: e.target.value })}>
+                      <select className="field" value={row[c.id] ?? ""} onChange={(e) => update(i, { [c.id]: e.target.value })}>
                         <option value="">Choose…</option>
                         {c.options?.map((o) => (
                           <option key={o.value} value={o.value}>
@@ -303,7 +428,7 @@ function TableInput({ field, rows, onChange }: { field: TableField; rows: TableR
                       </select>
                     ) : (
                       <input
-                        className="field field-sm"
+                        className="field"
                         inputMode={c.type === "number" ? "decimal" : undefined}
                         value={row[c.id] ?? ""}
                         onChange={(e) => update(i, { [c.id]: e.target.value })}
@@ -498,7 +623,7 @@ function MediaInput({ field, ids, env }: { field: Field & { type: "photos" | "fi
                   type="button"
                   onClick={() => env.removeAttachment(a.id)}
                   aria-label={`Remove ${a.name}`}
-                  className="press absolute top-1 right-1 flex h-9 w-9 items-center justify-center rounded-full bg-ink/70 text-white backdrop-blur"
+                  className="press absolute top-0.5 right-0.5 flex h-11 w-11 items-center justify-center rounded-full bg-ink/70 text-white backdrop-blur"
                 >
                   <Icon name="close" size={18} />
                 </button>

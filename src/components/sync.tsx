@@ -14,11 +14,11 @@ export function itemState(item: Pick<OutboxItem, "status">): SyncState {
 }
 
 const STATE: Record<SyncState, { label: string; icon: string; cls: string }> = {
-  draft: { label: "Draft on device", icon: "device", cls: "bg-ink/[0.06] text-ink-2" },
-  saved: { label: "Saved on device", icon: "device", cls: "bg-warn-wash text-warn" },
-  syncing: { label: "Syncing", icon: "cloud-up", cls: "bg-sky-wash text-sky" },
+  draft: { label: "Draft", icon: "device", cls: "bg-ink/[0.06] text-ink-2" },
+  saved: { label: "Waiting to send", icon: "device", cls: "bg-warn-wash text-warn" },
+  syncing: { label: "Sending", icon: "cloud-up", cls: "bg-sky-wash text-sky" },
   synced: { label: "Synced", icon: "cloud-check", cls: "bg-ok-wash text-ok" },
-  failed: { label: "Sync failed", icon: "alert", cls: "bg-bad-wash text-bad" },
+  failed: { label: "Not sent", icon: "alert", cls: "bg-bad-wash text-bad" },
 };
 
 /** Per-form sync badge. */
@@ -48,7 +48,7 @@ export function SyncIndicator({ compact }: { compact?: boolean }) {
   if (!sync.online) {
     tone = waiting ? "text-warn bg-warn-wash" : "text-ink-2 bg-ink/[0.06]";
     icon = "cloud-off";
-    text = waiting ? `Offline · ${waiting} on device` : "Offline";
+    text = waiting ? `Offline · ${waiting} waiting` : "Offline";
   } else if (sync.syncing || (sync.flushing && waiting)) {
     tone = "text-sky bg-sky-wash";
     icon = "cloud-up";
@@ -72,7 +72,7 @@ export function SyncIndicator({ compact }: { compact?: boolean }) {
         data-online={sync.online}
         data-pending={waiting}
         aria-label={`Sync status: ${text}. Open outbox.`}
-        className={cx("press inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13.5px] font-semibold whitespace-nowrap", tone, tone === "text-ink-3" && "hover:bg-ink/[0.05]")}
+        className={cx("press inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-3 text-[13.5px] font-semibold whitespace-nowrap", tone, tone === "text-ink-3" && "hover:bg-ink/[0.05]")}
       >
         {sync.syncing ? <Spinner size={16} /> : <Icon name={icon} size={18} strokeWidth={1.9} />}
         <span className={cx(compact && "sr-only sm:not-sr-only")}>{text}</span>
@@ -97,7 +97,7 @@ export function OutboxSheet({ open, onClose }: { open: boolean; onClose: () => v
       }
     >
       <div className="mb-4 flex items-center gap-3 rounded-[14px] bg-surface px-4 py-3.5 shadow-[0_0_0_1px_var(--color-hair)]">
-        <Icon name={sync.online ? "wifi" : "cloud-off"} size={22} className={sync.online ? "text-ok" : "text-warn"} />
+        <Icon name={sync.online ? "wifi" : "cloud-off"} size={22} className={cx("shrink-0", sync.online ? "text-ok" : "text-warn")} />
         <div className="text-[15px] leading-snug">
           <div className="font-semibold">{sync.online ? "Connected" : "No signal"}</div>
           <div className="text-ink-3">

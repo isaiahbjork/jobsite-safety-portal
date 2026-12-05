@@ -24,7 +24,7 @@ const LINKS: { href: string; label: string; icon: string; tiles: Tile[]; meta: s
   { href: "/records/", label: "Records", icon: "records", tiles: ["records"], meta: "Search and download" },
 ];
 const ADMIN: { href: string; label: string; icon: string; tiles: Tile[]; meta: string }[] = [
-  { href: "/admin/people/", label: "People & access", icon: "people", tiles: ["people"], meta: "Roles, tiles, projects" },
+  { href: "/admin/people/", label: "People & access", icon: "people", tiles: ["people"], meta: "Roles, access, projects" },
   { href: "/admin/projects/", label: "Projects", icon: "building", tiles: ["projects"], meta: "Jobs, crews, GPS" },
   { href: "/admin/divisions/", label: "Divisions", icon: "map", tiles: ["projects"], meta: "Groups and managers" },
   { href: "/admin/topics/", label: "Toolbox topics", icon: "list", tiles: ["library_admin"], meta: "Edit the talk library" },
@@ -32,7 +32,7 @@ const ADMIN: { href: string; label: string; icon: string; tiles: Tile[]; meta: s
 ];
 
 export default function MePage() {
-  const { me, dir, tiles, signOut, sync, adapter } = useApp();
+  const { me, dir, tiles, askSignOut, sync, adapter } = useApp();
   const [outbox, setOutbox] = useState(false);
   const [install, setInstall] = useState(false);
   const [prompt, setPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -149,7 +149,7 @@ export default function MePage() {
             </li>
           )}
           <li>
-            <button onClick={signOut} className="flex min-h-[64px] w-full items-center gap-3.5 py-3 text-left text-bad" data-testid="sign-out">
+            <button onClick={askSignOut} className="flex min-h-[64px] w-full items-center gap-3.5 py-3 text-left text-bad" data-testid="sign-out">
               <Icon name="signout" size={22} />
               <span className="text-[16px] font-semibold">Sign out</span>
             </button>

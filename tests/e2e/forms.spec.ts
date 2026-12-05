@@ -27,13 +27,22 @@ test("toolbox talk: topic, crew, multi-signer signatures, autosave, submit, PDF"
 
   await page.getByTestId("sign-presenter").click();
   await sign(page);
-  // Two crew members sign on the same phone.
-  for (let i = 0; i < 2; i++) {
-    await page.getByTestId("sign-crew").click();
-    await page.waitForTimeout(500);
-    await page.getByTestId("signer-choice").first().click();
-    await sign(page);
+  // Keep two attendees, then pass the phone: the sheet moves to the next person by itself.
+  const attendees = page.getByRole("list", { name: "Attendees" }).getByRole("checkbox");
+  const n = await attendees.count();
+  for (let i = n - 1; i >= 0; i--) {
+    const box = attendees.nth(i);
+    const name = (await box.textContent()) ?? "";
+    if (/Marcus Reyes/.test(name)) continue;
+    if ((await page.getByRole("list", { name: "Attendees" }).getByRole("checkbox", { checked: true }).count()) <= 3) break;
+    if ((await box.getAttribute("aria-checked")) === "true") await box.click();
   }
+  await page.getByTestId("sign-crew").click();
+  for (let i = 0; i < 2; i++) {
+    await expect(page.getByTestId("current-signer")).toBeVisible();
+    await sign(page, false);
+  }
+  await expect(page.getByTestId("signature-pad")).toBeHidden();
   await expect(page.getByTestId("signature-row")).toHaveCount(3);
 
   await page.getByTestId("submit-form").click();

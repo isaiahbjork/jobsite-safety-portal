@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useDragControls, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { forwardRef, useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -16,12 +16,12 @@ type Variant = "primary" | "accent" | "secondary" | "ghost" | "danger" | "quiet"
 type Size = "sm" | "md" | "lg" | "xl";
 
 const VARIANT: Record<Variant, string> = {
-  primary: "bg-ink text-white hover:bg-[#25272c] disabled:bg-ink/30",
+  primary: "bg-ink text-white hover:bg-[#25272c] disabled:bg-ink/45",
   accent: "bg-accent text-ink hover:bg-accent-2 disabled:bg-accent/40",
-  secondary: "bg-surface text-ink shadow-[inset_0_0_0_1px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1px_#b2ada3] disabled:text-ink-4",
+  secondary: "bg-surface text-ink shadow-[inset_0_0_0_1.5px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1.5px_#6f6b62] disabled:text-ink-4",
   ghost: "text-ink hover:bg-ink/[0.05] disabled:text-ink-4",
   quiet: "text-ink-3 hover:text-ink hover:bg-ink/[0.04]",
-  danger: "bg-surface text-bad shadow-[inset_0_0_0_1px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1px_var(--color-bad)]",
+  danger: "bg-surface text-bad shadow-[inset_0_0_0_1.5px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1px_var(--color-bad)]",
 };
 const SIZE: Record<Size, string> = {
   sm: "h-9 px-3.5 text-[14px] gap-1.5 rounded-[10px]",
@@ -49,10 +49,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       disabled={disabled || loading}
       className={cx(
-        "press inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-semibold tracking-[-0.01em] disabled:cursor-not-allowed",
+        "press inline-flex select-none items-center justify-center whitespace-nowrap font-semibold tracking-[-0.01em] disabled:cursor-not-allowed",
         VARIANT[variant],
         SIZE[size],
-        block && "w-full",
+        block ? "w-full min-w-0 shrink" : "shrink-0",
         className,
       )}
       {...rest}
@@ -88,10 +88,10 @@ export function LinkButton({
     <Link
       href={href}
       className={cx(
-        "press inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-semibold tracking-[-0.01em]",
+        "press inline-flex select-none items-center justify-center whitespace-nowrap font-semibold tracking-[-0.01em]",
         VARIANT[variant],
         SIZE[size],
-        block && "w-full",
+        block ? "w-full min-w-0 shrink" : "shrink-0",
         className,
       )}
     >
@@ -161,12 +161,12 @@ export function FieldShell({
       </div>
       {children}
       {error ? (
-        <p className="mt-2 flex items-center gap-1.5 text-[14px] font-medium text-bad" role="alert">
+        <p id={htmlFor ? `${htmlFor}-msg` : undefined} className="mt-2 flex items-center gap-1.5 text-[14px] font-medium text-bad" role="alert">
           <Icon name="alert" size={16} />
           {error}
         </p>
       ) : help ? (
-        <p className="mt-2 text-[14px] leading-snug text-ink-3">{help}</p>
+        <p id={htmlFor ? `${htmlFor}-msg` : undefined} className="mt-2 text-[14px] leading-snug text-ink-3">{help}</p>
       ) : null}
     </div>
   );
@@ -194,16 +194,34 @@ export function Segmented<T extends string | boolean>({
 }) {
   const cols = columns ?? Math.min(options.length, 3);
   return (
-    <div role="radiogroup" aria-label={name} aria-invalid={invalid || undefined} className="grid gap-2" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-      {options.map((o) => {
+    <div
+      role="radiogroup"
+      aria-label={name}
+      aria-invalid={invalid || undefined}
+      className="grid gap-2"
+      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+      onKeyDown={(e) => {
+        const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+        if (!(e.key in keys)) return;
+        e.preventDefault();
+        const i = Math.max(0, options.findIndex((o) => o.value === value));
+        const next = options[(i + keys[e.key] + options.length) % options.length];
+        onChange(next.value);
+        const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=radio]");
+        btns[options.indexOf(next)]?.focus();
+      }}
+    >
+      {options.map((o, idx) => {
         const selected = value === o.value;
         const tone = tones?.[String(o.value)] ?? "neutral";
+        const focusable = selected || (value == null && idx === 0) || (!options.some((x) => x.value === value) && idx === 0);
         return (
           <button
             key={String(o.value)}
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={focusable ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cx(
               "press flex items-center justify-center rounded-[12px] px-3 text-center font-semibold leading-tight",
@@ -214,7 +232,7 @@ export function Segmented<T extends string | boolean>({
                   : tone === "bad"
                     ? "bg-bad text-white"
                     : "bg-ink text-white"
-                : cx("bg-surface text-ink shadow-[inset_0_0_0_1px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1px_#b2ada3]", invalid && "shadow-[inset_0_0_0_1px_var(--color-bad)]"),
+                : cx("bg-surface text-ink shadow-[inset_0_0_0_1.5px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1.5px_#6f6b62]", invalid && "shadow-[inset_0_0_0_1px_var(--color-bad)]"),
             )}
           >
             {o.label}
@@ -249,7 +267,7 @@ export function Chips({
             onClick={() => onChange(on ? value.filter((v) => v !== o.value) : [...value, o.value])}
             className={cx(
               "press inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-[15px] font-medium",
-              on ? "bg-ink text-white" : "bg-surface text-ink shadow-[inset_0_0_0_1px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1px_#b2ada3]",
+              on ? "bg-ink text-white" : "bg-surface text-ink shadow-[inset_0_0_0_1.5px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1.5px_#6f6b62]",
             )}
           >
             {on && <Icon name="check" size={16} strokeWidth={2.25} />}
@@ -386,6 +404,7 @@ export function Sheet({
   labelledBy?: string;
 }) {
   const reduce = useReducedMotion();
+  const drag = useDragControls();
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
@@ -413,7 +432,10 @@ export function Sheet({
       }
     };
     document.addEventListener("keydown", onKey);
-    requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>("[data-autofocus], input, select, textarea, button")?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      const p = panel.current;
+      (p?.querySelector<HTMLElement>("[data-autofocus]") ?? p?.querySelector<HTMLElement>("input, select, textarea, button"))?.focus({ preventScroll: true });
+    });
     return () => {
       html.style.overflow = prev;
       document.removeEventListener("keydown", onKey);
@@ -447,8 +469,19 @@ export function Sheet({
             animate={reduce ? { opacity: 1 } : { y: 0 }}
             exit={reduce ? { opacity: 0 } : { y: "100%" }}
             transition={{ type: "spring", stiffness: 420, damping: 40, mass: 0.9 }}
+            drag={reduce ? false : "y"}
+            dragControls={drag}
+            dragListener={false}
+            dragConstraints={{ top: 0, bottom: 0 }}
+            dragElastic={{ top: 0, bottom: 0.6 }}
+            onDragEnd={(_, info) => {
+              if (info.offset.y > 110 || info.velocity.y > 600) onClose();
+            }}
           >
-            <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-ink/15 lg:hidden" />
+            {/* Grab handle: drag down to close (phones). */}
+            <div className="flex h-6 shrink-0 cursor-grab touch-none items-center justify-center lg:hidden" onPointerDown={(e) => drag.start(e)} aria-hidden="true">
+              <div className="h-1.5 w-10 rounded-full bg-ink/20" />
+            </div>
             {title && (
               <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-3 pb-3 lg:px-6 lg:pt-5">
                 <h2 id={titleId} className="text-[20px] font-semibold tracking-[-0.02em]">

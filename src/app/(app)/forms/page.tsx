@@ -8,7 +8,7 @@ import { Screen } from "@/components/shell";
 import { Icon } from "@/components/icons";
 import { SyncBadge, itemState } from "@/components/sync";
 import { Empty, Pill, Spinner, cx, fmtDate, relTime } from "@/components/ui";
-import { startDraft } from "@/lib/app/drafts";
+import { beginForm } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import type { Draft, Submission } from "@/lib/data/types";
 import { drafts as draftStore } from "@/lib/device/db";
@@ -67,7 +67,7 @@ function Forms() {
 }
 
 function NewForm({ cat }: { cat: FormCategory | null }) {
-  const { me, project, setProjectId, tiles, dir } = useApp();
+  const { me, project, setProjectId, tiles, dir, adapter } = useApp();
   const router = useRouter();
   const [pick, setPick] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
@@ -89,7 +89,7 @@ function NewForm({ cat }: { cat: FormCategory | null }) {
   async function begin(t: FormTemplate) {
     if (!project || !me || !dir) return setPick(true);
     setStarting(t.id);
-    const d = await startDraft(t.id, project, me, dir.employees);
+    const d = await beginForm(adapter, t.id, project, me, dir.employees);
     router.push(`/forms/fill/?d=${d.id}`);
   }
 
@@ -163,8 +163,8 @@ function MyForms() {
   const [sent, setSent] = useState<Submission[] | null>(null);
 
   useEffect(() => {
-    draftStore.list().then((d) => setMine(d.filter((x) => x.state === "editing")));
-  }, [syncTick]);
+    if (me) draftStore.list(me.id).then((d) => setMine(d.filter((x) => x.state === "editing")));
+  }, [syncTick, me]);
   useEffect(() => {
     if (adapter && me) adapter.listSubmissions({ employeeIds: [me.id] }).then(setSent).catch(() => setSent([]));
   }, [adapter, me, syncTick]);
@@ -186,7 +186,7 @@ function MyForms() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[16px] font-semibold">{i.label}</div>
                   <div className="text-[13.5px] text-ink-3">
-                    {i.kind === "revision" ? "Revision" : i.kind === "signature" ? "Signatures" : "Submitted"} {relTime(i.createdAt)}
+                    {i.kind === "revision" ? "Revision queued" : i.kind === "signature" ? "Signatures queued" : "Queued"} {relTime(i.createdAt)}
                     {i.lastError && i.status === "failed" ? ` · ${i.lastError}` : ""}
                   </div>
                 </div>

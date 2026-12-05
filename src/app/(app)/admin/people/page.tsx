@@ -146,7 +146,7 @@ function PeopleList() {
                           {e.firstName} {e.lastName}
                         </span>
                         <span className="block truncate text-[13.5px] text-ink-3">
-                          <span className="lg:hidden">{ROLE_LABEL[primaryRole(e)]} · </span>
+                          {ROLE_LABEL[primaryRole(e)] !== e.title && <span className="lg:hidden">{ROLE_LABEL[primaryRole(e)]} · </span>}
                           {e.title}
                         </span>
                       </span>
@@ -301,7 +301,7 @@ function PersonEditor({ person, onClose }: { person: Employee | null; onClose: (
         </section>
 
         <section>
-          <h3 className="label-mono mb-1">Home screen tiles</h3>
+          <h3 className="label-mono mb-1">Tools this person can open</h3>
           <p className="mb-2 text-[14px] text-ink-3">Defaults come from the roles. Tick or untick to override for this person only.</p>
           <ul className="divide-y divide-hair border-y border-hair">
             {TILES.map((t) => {
@@ -434,7 +434,7 @@ function RoleMatrix() {
         ))}
       </div>
 
-      <div className="sticky bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-10 -mx-5 mt-6 flex items-center justify-end gap-2 bg-paper/92 px-5 py-3 backdrop-blur lg:bottom-0 lg:mx-0 lg:px-0">
+      <div className="sticky bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-10 -mx-5 mt-6 flex items-center justify-end gap-2 bg-paper px-5 py-3 backdrop-blur lg:bottom-0 lg:mx-0 lg:px-0">
         {dirty && <span className="mr-auto text-[14px] text-warn">Unsaved changes</span>}
         <Button onClick={() => setM(structuredClone(DEFAULT_ROLE_TILES))}>Reset to defaults</Button>
         <Button variant="primary" onClick={save} loading={busy} disabled={!dirty} data-testid="save-matrix">

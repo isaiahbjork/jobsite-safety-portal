@@ -50,7 +50,7 @@ function View() {
     return (
       <Screen title="Record" back="/home/">
         <Empty icon="locked" title="Record not available">
-          It doesn’t exist or you don’t have access to it. Records on your projects need the Records tile.
+          It doesn’t exist or you don’t have access to it. Other people’s records need access to Records.
         </Empty>
       </Screen>
     );
@@ -82,7 +82,7 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
 
   async function revise() {
     setRevising(true);
-    const d = await startRevision(s);
+    const d = await startRevision(s, me!);
     router.push(`/forms/fill/?d=${d.id}`);
   }
 
@@ -99,24 +99,9 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
     <Screen
       title={template.name}
       back={() => (history.length > 1 ? router.back() : router.push("/records/"))}
-      actions={
-        <Button
-          size="sm"
-          variant="ghost"
-          icon="download"
-          loading={pdfBusy}
-          className="hidden lg:inline-flex"
-          onClick={async () => {
-            setPdfBusy(true);
-            await download(s, viewing ?? undefined).catch(() => toast("Couldn’t build the PDF", "bad"));
-            setPdfBusy(false);
-          }}
-        >
-          PDF
-        </Button>
-      }
+      wide
     >
-      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-14">
+      <div className="mx-auto max-w-[1120px] lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-16">
         <div className="min-w-0">
           <header className="pt-2 pb-6">
             <div className="label-mono flex flex-wrap items-center gap-x-2">
@@ -173,7 +158,7 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
                     {list.length > 0 && (
                       <ul className="mt-2 space-y-2">
                         {list.map((sig) => (
-                          <li key={sig.id} className="flex items-center gap-4">
+                          <li key={sig.id} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
                             <div className="w-[140px] shrink-0 overflow-hidden">
                               <SignatureImage sig={sig} />
                             </div>
@@ -279,7 +264,7 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
                     <div className="text-[14px] text-ink-2">{v.version === 1 ? `Submitted by ${v.editedByName}` : `${v.editedByName}: ${v.reason}`}</div>
                     {v.changes.length > 0 && (
                       <details className="mt-1.5 group">
-                        <summary className="flex h-9 cursor-pointer list-none items-center gap-1 text-[13.5px] font-semibold text-ink-3 hover:text-ink">
+                        <summary className="flex h-11 cursor-pointer list-none items-center gap-1 text-[13.5px] font-semibold text-ink-3 hover:text-ink">
                           <Icon name="chev-r" size={15} className="transition-transform group-open:rotate-90" />
                           {v.changes.length} change{v.changes.length === 1 ? "" : "s"}
                         </summary>
@@ -296,7 +281,7 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
                     )}
                     {v.invalidatedSignatureIds.length > 0 && <div className="mt-1 text-[13px] font-semibold text-warn">Voided {v.invalidatedSignatureIds.length} signature{v.invalidatedSignatureIds.length === 1 ? "" : "s"}</div>}
                     {v.version !== s.version && (
-                      <button className="mt-1 h-9 text-[13.5px] font-semibold text-ink-3 underline decoration-hair-2 underline-offset-4 hover:text-ink" onClick={() => setShown(v)}>
+                      <button className="mt-1 h-11 text-[13.5px] font-semibold text-ink-3 underline decoration-hair-2 underline-offset-4 hover:text-ink" onClick={() => setShown(v)}>
                         View this version
                       </button>
                     )}

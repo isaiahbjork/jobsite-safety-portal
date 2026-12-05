@@ -6,7 +6,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage } from "pdf-lib";
 import { checklistLabels, formatValue, isEmpty, isVisible, type Lookups } from "../forms/engine";
 import type { ChecklistAnswer, FormTemplate, TableRow } from "../forms/schema";
-import type { Attachment, Signature, Submission } from "../data/types";
+import type { Attachment, Signature, Submission, SubmissionVersion } from "../data/types";
 
 const PAGE = { w: 612, h: 792 };
 const M = 48;
@@ -23,6 +23,8 @@ export interface PdfOptions {
   getMedia: (id: string) => Promise<Blob | null>;
   /** Render a prior version instead of the current one. */
   version?: { version: number; values: Submission["values"]; signatures: Signature[]; attachments: Attachment[]; editedAt: string; editedByName: string };
+  /** Revision history, printed as an audit trail at the end. */
+  history?: SubmissionVersion[];
 }
 
 /** pdf-lib's standard fonts are WinAnsi. Map what we can, drop the rest. */
@@ -185,7 +187,7 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
   w.row("Filled by", `${c.employee.name} (#${c.employee.number}), ${c.employee.title}`);
   w.row("Started", fmt(c.startedAt));
   w.row("Submitted", fmt(s.submittedAt));
-  w.row("Form date", s.formDate);
+  w.row("Form date", new Date(`${s.formDate}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }));
   if (c.gps) w.row("Location", `${c.gps.lat.toFixed(5)}, ${c.gps.lng.toFixed(5)}${c.gps.source === "device" ? (c.gps.accuracyM ? ` (+/-${c.gps.accuracyM} m)` : "") : " (project address)"}`);
   if (c.weather) w.row("Weather", c.weather.tempF === null ? c.weather.description : `${c.weather.tempF} F, ${c.weather.description}${c.weather.windMph !== null ? `, wind ${c.weather.windMph} mph` : ""}${c.weather.humidity !== null ? `, ${c.weather.humidity}% humidity` : ""}`);
   w.row("Superintendent / PM", `${c.project.superintendent} / ${c.project.pm}`);
@@ -217,28 +219,43 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
         for (const item of field.items) {
           const a = answers[item.id];
           const r = a?.r ? labels[a.r] : "-";
-          w.row(`  ${item.label}`, `${r}${a?.note ? ` - ${a.note}` : ""}`, { valueColor: a?.r === "fail" ? BAD : a?.r === "pass" ? OK : INK3, bold: a?.r === "fail" });
+          w.row(`  ${item.label}`, `${r}${a?.note ? ` - ${a.note}` : ""}${a?.photos?.length ? ` (${a.photos.length} photo${a.photos.length === 1 ? "" : "s"})` : ""}`, { valueColor: a?.r === "fail" ? BAD : a?.r === "pass" ? OK : INK3, bold: a?.r === "fail" });
+          if (a?.photos?.length) photoIds.push(...a.photos);
         }
         continue;
       }
       if (field.type === "table") {
         const rows = (v as TableRow[]) ?? [];
         w.text(field.label, { size: 9.5, font: f.bold });
-        if (!rows.length) w.text("None", { size: 10, color: INK3 });
-        rows.forEach((r, i) =>
-          w.row(
-            `  ${i + 1}.`,
-            field.columns
-              .map((col) => {
-                const raw = String(r[col.id] ?? "").trim();
-                const shown = col.type === "select" ? (col.options?.find((o) => o.value === raw)?.label ?? raw) : raw;
-                return shown ? `${col.label}: ${shown}${col.unit ? ` ${col.unit}` : ""}` : "";
-              })
-              .filter(Boolean)
-              .join("  |  "),
-          ),
-        );
-        w.y -= 2;
+        if (!rows.length) {
+          w.text("None", { size: 10, color: INK3 });
+          continue;
+        }
+        // Real columns: widths by share of the content, numbers narrow.
+        const cols = field.columns;
+        const weights = cols.map((c) => (c.type === "number" ? 0.6 : 1.4));
+        const totalW = PAGE.w - M * 2;
+        const widths = weights.map((x) => (x / weights.reduce((a, b) => a + b, 0)) * totalW);
+        const xs = widths.map((_, i) => M + widths.slice(0, i).reduce((a, b) => a + b, 0));
+        w.need(30);
+        w.y -= 4;
+        cols.forEach((c, i) => w.page.drawText(clean(c.label + (c.unit ? ` (${c.unit})` : "")), { x: xs[i], y: w.y - 8, size: 8, font: f.bold, color: INK3 }));
+        w.y -= 12;
+        w.page.drawLine({ start: { x: M, y: w.y }, end: { x: PAGE.w - M, y: w.y }, thickness: 0.5, color: HAIR });
+        for (const r of rows) {
+          const cells = cols.map((c, i) => {
+            const raw = String(r[c.id] ?? "").trim();
+            const shown = c.type === "select" ? (c.options?.find((o) => o.value === raw)?.label ?? raw) : raw;
+            return wrap(shown || "-", f.reg, 9, widths[i] - 8);
+          });
+          const h = Math.max(...cells.map((l) => l.length)) * 12 + 6;
+          w.need(h);
+          const top = w.y;
+          cells.forEach((lines, i) => lines.forEach((l, k) => w.page.drawText(l, { x: xs[i], y: top - 11 - k * 12, size: 9, font: f.reg, color: INK })));
+          w.y = top - h;
+          w.page.drawLine({ start: { x: M, y: w.y }, end: { x: PAGE.w - M, y: w.y }, thickness: 0.4, color: HAIR });
+        }
+        w.y -= 6;
         continue;
       }
       if (field.type === "topic") {
@@ -325,6 +342,21 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
         w.page.drawText(clean(`VOID - ${sig.invalidatedReason ?? "information changed"}${sig.invalidatedAt ? `, ${fmt(sig.invalidatedAt)}` : ""}`), { x: tx, y: top - 40, size: 8, font: f.bold, color: BAD });
       }
       w.y = top - 56;
+    }
+  }
+
+  // Audit trail: who changed what, when and why.
+  const history = (opts.history ?? []).filter((h) => h.version > 1);
+  if (history.length) {
+    w.y -= 12;
+    w.need(60);
+    w.text("REVISION HISTORY", { size: 8.5, font: f.bold, color: INK3 });
+    w.rule(HAIR, 4);
+    w.row("Version 1", `Submitted ${fmt(s.submittedAt)} by ${s.submittedByName}`);
+    for (const h of history) {
+      w.row(`Version ${h.version}`, `${fmt(h.editedAt)} by ${h.editedByName}: ${h.reason}${h.invalidatedSignatureIds.length ? ` (voided ${h.invalidatedSignatureIds.length} signature${h.invalidatedSignatureIds.length === 1 ? "" : "s"})` : ""}`, { bold: true });
+      for (const c of h.changes.slice(0, 40)) w.row(`  ${c.label}`, `${c.before}  ->  ${c.after}`);
+      if (h.changes.length > 40) w.row("", `+${h.changes.length - 40} more changes`);
     }
   }
 

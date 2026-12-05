@@ -2,7 +2,7 @@ import type { FormTemplate } from "../schema";
 
 export const dailyReport: FormTemplate = {
   id: "daily-report",
-  version: 3,
+  version: 4,
   code: "DR",
   name: "Daily Report",
   category: "daily",
@@ -10,6 +10,7 @@ export const dailyReport: FormTemplate = {
   icon: "daily",
   minutes: 6,
   roles: ["foreman", "superintendent", "project_engineer", "project_manager", "admin"],
+  dateField: "report_date",
   context: { gps: true, weather: true },
   summary: ["crew", "work_performed"],
   sections: [
@@ -18,12 +19,14 @@ export const dailyReport: FormTemplate = {
       title: "Crew on site",
       description: "Everyone assigned to the job is listed. Untick anyone who wasn’t here today.",
       fields: [
+        { id: "report_date", type: "date", label: "Report date", required: true, half: true, help: "Today by default. Change it to file a missed day." },
         { id: "crew", type: "personnel", label: "Company crew", prefillAssigned: true, required: true, minCount: 1 },
         { id: "crew_hours", type: "number", label: "Hours per person", unit: "hrs", min: 0, max: 16, step: 0.5, required: true, half: true },
         { id: "start_time", type: "time", label: "Shift start", half: true },
         {
           id: "subs",
           type: "table",
+          carryForward: true,
           label: "Subcontractors on site",
           addLabel: "Add subcontractor",
           columns: [
@@ -51,6 +54,7 @@ export const dailyReport: FormTemplate = {
         {
           id: "equipment",
           type: "table",
+          carryForward: true,
           label: "Equipment on site",
           addLabel: "Add equipment",
           columns: [

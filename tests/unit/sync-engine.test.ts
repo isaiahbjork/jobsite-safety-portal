@@ -109,7 +109,7 @@ describe("sync engine", () => {
     await settle();
     expect(server.calls).toBe(0);
     expect(store.rows.get(item.id)?.status).toBe("pending");
-    expect(describeItem(store.rows.get(item.id)!)).toBe("Saved on device");
+    expect(describeItem(store.rows.get(item.id)!)).toBe("Waiting to send");
 
     env.isOnline = true;
     await engine.flush("online");
@@ -123,7 +123,7 @@ describe("sync engine", () => {
     const item = await enqueue(engine);
     await settle();
     expect(store.rows.get(item.id)).toMatchObject({ status: "pending", attempts: 1, nextAttemptAt: env.t + 2000 });
-    expect(describeItem(store.rows.get(item.id)!)).toBe("Saved on device · retrying");
+    expect(describeItem(store.rows.get(item.id)!)).toBe("Waiting to send · retrying");
 
     await env.advance(1000); // too early
     expect(server.calls).toBe(1);
@@ -240,5 +240,26 @@ describe("IndexedDB outbox", () => {
     const stored = await idbOutboxStore.get(item.id);
     expect(stored).toMatchObject({ status: "synced", duplicate: true });
     expect(server.records.size).toBe(1);
+  });
+});
+
+describe("shared phones", () => {
+  it("only sends and shows the signed-in person's outbox items", async () => {
+    const store = memoryStore();
+    const server = new FakeServer();
+    const env = fakeEnv();
+    const engine = new SyncEngine(store, server, env);
+    env.isOnline = false;
+    engine.setOwner("luis");
+    await engine.enqueue({ kind: "submission", refId: "d1", label: "Near Miss", projectId: "p1", payload: {}, ownerId: "luis" });
+    engine.setOwner("marcus");
+    expect(engine.snapshot().items).toHaveLength(0);
+    env.isOnline = true;
+    await engine.flush("manual");
+    expect(server.calls).toBe(0); // Marcus's session never submits Luis's form
+    engine.setOwner("luis");
+    await engine.flush("manual");
+    expect(server.records.size).toBe(1);
+    expect(engine.snapshot().items[0].status).toBe("synced");
   });
 });

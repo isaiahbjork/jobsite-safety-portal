@@ -241,6 +241,8 @@ export interface Draft {
   context: FormContext;
   startedAt: string;
   updatedAt: string;
+  /** Employee who owns the draft on this device. Drafts are private to them. */
+  ownerId?: string;
   /** "editing" until submitted; "queued" once it sits in the outbox. */
   state: "editing" | "queued";
   /** Set when the draft is a revision of a submitted form. */

@@ -53,6 +53,14 @@ export function RecordBody({ template, values, attachments, lookups, highlight }
                                 <span className="min-w-0">
                                   {item.label}
                                   {a?.note && <span className="mt-0.5 block text-[14px] text-ink-3">“{a.note}”</span>}
+                                  {!!a?.photos?.length && (
+                                    <span className="mt-1.5 flex gap-1.5">
+                                      {a.photos.map((pid) => {
+                                        const att = attachments.find((x) => x.id === pid);
+                                        return att ? <Thumb key={pid} a={att} className="h-16 w-16" /> : null;
+                                      })}
+                                    </span>
+                                  )}
                                 </span>
                               </li>
                             );
@@ -174,7 +182,9 @@ export function usePdf() {
   const build = useCallback(
     async (s: Submission, v?: SubmissionVersion) => {
       const template = findTemplate(s.templateId)!;
+      const history = s.version > 1 && adapter ? await adapter.listVersions(s.id).catch(() => []) : [];
       const bytes = await buildFormPdf(s, template, {
+        history,
         company: COMPANY.name,
         lookups: { employeeName, topicTitle },
         getMedia: (id) => getMediaBlob(adapter, id),

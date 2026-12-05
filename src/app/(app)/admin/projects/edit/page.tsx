@@ -218,7 +218,7 @@ function ProjectForm({ initial, title }: { initial: Project; title: string }) {
         <TextInput label="Muster point" value={p.musterPoint ?? ""} onChange={(v) => set("musterPoint", v)} placeholder="Where the crew gathers in an evacuation" />
       </FormSection>
 
-      <div className="sticky bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-10 -mx-5 flex justify-end gap-2 border-t border-hair bg-paper/92 px-5 py-3 backdrop-blur lg:bottom-0 lg:mx-0 lg:px-0">
+      <div className="sticky bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-10 -mx-5 flex justify-end gap-2 border-t border-hair bg-paper px-5 py-3 backdrop-blur lg:bottom-0 lg:mx-0 lg:px-0">
         <Button onClick={() => router.push("/admin/projects/")}>Cancel</Button>
         <Button variant="primary" onClick={save} loading={busy} className="min-w-[160px]" data-testid="save-project">
           {isNew ? "Create project" : "Save project"}

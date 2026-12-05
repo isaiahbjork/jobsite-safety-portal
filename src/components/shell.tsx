@@ -3,13 +3,14 @@
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ROLE_LABEL, initials, primaryRole } from "@/lib/access";
 import { useApp } from "@/lib/app/store";
 import type { Tile } from "@/lib/data/types";
 import { Icon, Mark, Wordmark } from "./icons";
 import { SyncIndicator } from "./sync";
-import { Spinner, cx } from "./ui";
+import { Button, Sheet, Spinner, cx } from "./ui";
+import { drafts as draftStore } from "@/lib/device/db";
 
 interface NavItem {
   href: string;
@@ -70,12 +71,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="min-w-0 pb-[calc(var(--nav-h)+var(--safe-bottom)+16px)] lg:pb-0">{children}</div>
       <BottomNav />
       <Toasts />
+      <SignOutSheet />
     </div>
   );
 }
 
 function Sidebar() {
-  const { tiles, me, signOut } = useApp();
+  const { tiles, me, askSignOut } = useApp();
   const path = usePathname();
   const groups: [string, NavItem[]][] = [
     ["Field", FIELD.filter((i) => allowed(i, tiles))],
@@ -134,7 +136,7 @@ function Sidebar() {
                 <span className="block truncate text-[12.5px] text-ink-3">{ROLE_LABEL[primaryRole(me)]}</span>
               </span>
             </Link>
-            <button onClick={signOut} className="press flex h-9 w-9 items-center justify-center rounded-full text-ink-3 hover:bg-ink/[0.05] hover:text-ink" aria-label="Sign out" title="Sign out">
+            <button onClick={askSignOut} className="press flex h-11 w-11 items-center justify-center rounded-full text-ink-3 hover:bg-ink/[0.05] hover:text-ink" aria-label="Sign out" title="Sign out">
               <Icon name="signout" size={19} />
             </button>
           </div>
@@ -147,6 +149,8 @@ function Sidebar() {
 function BottomNav() {
   const { tiles } = useApp();
   const path = usePathname();
+  // A form gets the whole screen; its own bar has Submit.
+  const hidden = path.includes("/forms/fill");
   const items: NavItem[] = [
     FIELD[0],
     ...(tiles.some((t) => ["forms", "incident", "my_forms"].includes(t)) ? [FIELD[1]] : []),
@@ -154,10 +158,11 @@ function BottomNav() {
     ...(tiles.includes("library") || tiles.includes("library_admin") ? [{ ...FIELD[3], label: "Library" }] : []),
     { href: "/me/", label: "More", icon: "dots", tiles: [], match: ["/me", "/admin", "/toolbox"] },
   ].slice(0, 5);
+  if (hidden) return null;
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-hair bg-paper/92 pb-[var(--safe-bottom)] backdrop-blur-xl backdrop-saturate-150 lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-hair bg-paper pb-[var(--safe-bottom)] lg:hidden"
     >
       <ul className="mx-auto flex h-[var(--nav-h)] max-w-[560px] items-stretch">
         {items.map((item) => {
@@ -183,7 +188,7 @@ function BottomNav() {
   );
 }
 
-/** Phone top bar + page container. Desktop gets a slim header row instead. */
+/** Phone top bar + page container. The page's own H1 is the title; the bar shows it once you scroll past it. */
 export function Screen({
   title,
   back,
@@ -191,7 +196,6 @@ export function Screen({
   children,
   wide,
   bleed,
-  hideTitleOnDesktop,
 }: {
   title: string;
   back?: string | (() => void);
@@ -199,25 +203,40 @@ export function Screen({
   children: ReactNode;
   wide?: boolean;
   bleed?: boolean;
+  /** Kept for older call sites; the bar title is always hidden on desktop now. */
   hideTitleOnDesktop?: boolean;
 }) {
   const router = useRouter();
+  const { sync } = useApp();
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const on = () => setScrolled(window.scrollY > 64);
+    on();
+    window.addEventListener("scroll", on, { passive: true });
+    return () => window.removeEventListener("scroll", on);
+  }, []);
   const onBack = typeof back === "function" ? back : back ? () => router.push(back) : null;
+  const width = wide ? "max-w-[1400px]" : "max-w-[880px]";
   return (
     <>
-      <header className="sticky top-0 z-20 bg-paper/90 pt-[var(--safe-top)] backdrop-blur-xl backdrop-saturate-150 lg:static lg:bg-transparent lg:pt-0 lg:backdrop-blur-none">
-        <div className="mx-auto flex h-14 items-center gap-2 px-3 lg:h-[68px] lg:px-10">
+      <header className={cx("sticky top-0 z-20 bg-paper pt-[var(--safe-top)] transition-shadow lg:static lg:pt-0", scrolled && "shadow-[0_1px_0_var(--color-hair)] lg:shadow-none")}>
+        <div className={cx("mx-auto flex h-14 w-full items-center gap-2 px-3 lg:h-[68px] lg:px-10", width)}>
           {onBack ? (
-            <button onClick={onBack} className="press -ml-0.5 flex h-11 items-center gap-1 rounded-full pr-3 pl-1.5 text-[16px] font-medium text-ink hover:bg-ink/[0.05]" aria-label="Back">
+            <button onClick={onBack} className="press -ml-0.5 flex h-11 items-center gap-1 rounded-full pr-3 pl-1.5 text-[16px] font-medium text-ink hover:bg-ink/[0.05] lg:-ml-3" aria-label="Back">
               <Icon name="chev-l" size={24} />
               <span className="hidden lg:inline">Back</span>
             </button>
           ) : (
-            <Link href="/home/" className="ml-2 lg:hidden" aria-label="Home">
+            <Link href="/home/" className="flex h-11 w-11 items-center justify-center lg:hidden" aria-label="Home">
               <Mark size={30} />
             </Link>
           )}
-          <div className={cx("min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em]", !onBack && "ml-1", hideTitleOnDesktop && "lg:invisible")}>{title}</div>
+          <div
+            aria-hidden={!scrolled}
+            className={cx("min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em] transition-opacity duration-200 lg:invisible", scrolled ? "opacity-100" : "opacity-0")}
+          >
+            {title}
+          </div>
           <div className="flex items-center gap-1.5">
             {actions}
             <div className="lg:hidden">
@@ -225,16 +244,67 @@ export function Screen({
             </div>
           </div>
         </div>
+        {!sync.online && (
+          <div className="flex min-h-9 items-center justify-center gap-2 bg-ink px-4 py-1.5 text-center text-[13.5px] font-medium text-white lg:hidden" role="status" data-testid="offline-banner">
+            <Icon name="cloud-off" size={16} />
+            Offline. Forms save on this phone and send when you’re back in range.
+          </div>
+        )}
       </header>
-      <main className={cx("mx-auto w-full", bleed ? "" : "px-5 lg:px-10", wide ? "max-w-[1400px]" : "max-w-[880px]", "pb-10")}>{children}</main>
+      <main className={cx("mx-auto w-full overflow-x-clip", bleed ? "" : "px-5 lg:px-10", width, "pb-10")}>{children}</main>
     </>
+  );
+}
+
+function SignOutSheet() {
+  const { me, signOutAsked, cancelSignOut, signOut, sync } = useApp();
+  const [drafts, setDrafts] = useState<number | null>(null);
+  const unsent = sync.items.filter((i) => i.status !== "synced").length;
+  useEffect(() => {
+    if (!signOutAsked) setDrafts(null);
+    if (!signOutAsked || !me) return;
+    draftStore.list(me.id).then((d) => {
+      const n = d.filter((x) => x.state === "editing").length;
+      setDrafts(n);
+      if (n === 0 && unsent === 0) void signOut();
+    });
+  }, [signOutAsked, me, unsent, signOut]);
+  const open = signOutAsked && drafts !== null && (drafts > 0 || unsent > 0);
+  return (
+    <Sheet
+      open={open}
+      onClose={cancelSignOut}
+      title="Sign out?"
+      footer={
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="lg" block onClick={cancelSignOut}>
+            Stay signed in
+          </Button>
+          <Button size="lg" block variant="danger" onClick={() => void signOut()} data-testid="confirm-sign-out">
+            Sign out
+          </Button>
+        </div>
+      }
+    >
+      <p className="text-[15.5px] leading-relaxed text-ink-2">
+        {[drafts ? `${drafts} draft${drafts === 1 ? "" : "s"}` : "", unsent ? `${unsent} form${unsent === 1 ? "" : "s"} waiting to send` : ""].filter(Boolean).join(" and ")} stay on this phone, private to you. They send the next time you sign in here with signal. Anyone else who signs in on this phone won’t see them.
+      </p>
+    </Sheet>
   );
 }
 
 function Toasts() {
   const { toasts } = useApp();
+  // On a form the bottom is the Submit bar, so toasts drop in from the top instead of covering it.
+  const top = usePathname().includes("/forms/fill");
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--nav-h)+var(--safe-bottom)+12px)] z-[60] flex flex-col items-center gap-2 px-4 lg:bottom-6" aria-live="polite">
+    <div
+      className={cx(
+        "pointer-events-none fixed inset-x-0 z-[60] flex flex-col items-center gap-2 px-4",
+        top ? "top-[calc(var(--safe-top)+64px)]" : "bottom-[calc(var(--nav-h)+var(--safe-bottom)+12px)] lg:bottom-6",
+      )}
+      aria-live="polite"
+    >
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.div

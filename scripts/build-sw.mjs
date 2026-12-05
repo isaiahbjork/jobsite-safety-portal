@@ -13,7 +13,7 @@ const { count, size, warnings } = await generateSW({
   modifyURLPrefix: { "": `${base}/` },
   directoryIndex: "index.html",
   ignoreURLParametersMatching: [/.*/],
-  navigateFallback: `${base}/home/index.html`,
+  navigateFallback: `${base}/404.html`,
   navigateFallbackDenylist: [/\/ping\.txt/],
   cleanupOutdatedCaches: true,
   clientsClaim: true,

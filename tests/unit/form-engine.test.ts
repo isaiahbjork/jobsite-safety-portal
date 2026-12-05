@@ -93,7 +93,7 @@ describe("conditional fields", () => {
   });
 
   it("does not require hidden fields, and prunes them on submit", () => {
-    const base = { crew: ["e1"], crew_hours: 8, work_performed: "Poured footings", had_delays: false, toolbox_held: true, incidents: false };
+    const base = { report_date: "2026-12-04", crew: ["e1"], crew_hours: 8, work_performed: "Poured footings", had_delays: false, toolbox_held: true, incidents: false };
     expect(validate(dr, base, [sig("submitter")]).valid).toBe(true);
     const withDelay = { ...base, had_delays: true };
     const r = validate(dr, withDelay, [sig("submitter")]);
@@ -118,7 +118,7 @@ describe("validation", () => {
     const ssi = getTemplate("site-inspection");
     const v = { fall_items: { edges: { r: "fail" } } };
     expect(validate(ssi, v).fieldErrors.fall_items).toBe("Add a note for each item at risk");
-    expect(validate(ssi, { fall_items: { edges: { r: "fail", note: "Rail missing at grid C4" } } }).fieldErrors.fall_items).toBeUndefined();
+    expect(validate(ssi, { fall_items: { edges: { r: "fail", note: "Rail missing at grid C4" } } }).fieldErrors.fall_items).not.toBe("Add a note for each item at risk");
   });
 
   it("checks required table cells and minimum rows", () => {
@@ -236,3 +236,30 @@ describe("summaries", () => {
     );
   });
 });
+
+describe("field rules added after review", () => {
+  const sigFor = (slot: string, signerId: string) => ({
+    id: `s-${slot}-${signerId}`, slot, signerId, signerName: signerId, signerRole: "", signedAt: "2026-12-04T15:00:00Z", strokes: [], width: 600, height: 200, valid: true,
+  });
+
+  it("needs every ticked attendee except the presenter to sign a toolbox talk", () => {
+    const tt = getTemplate("toolbox-talk");
+    const values = { topic: "t1", attendees: ["me", "a", "b"] };
+    const one = validate(tt, values, [sigFor("presenter", "me"), sigFor("crew", "a")], { submitterId: "me" });
+    expect(one.signatureErrors.crew).toMatch(/1 of 2 crew/);
+    const all = validate(tt, values, [sigFor("presenter", "me"), sigFor("crew", "a"), sigFor("crew", "b")], { submitterId: "me" });
+    expect(all.valid).toBe(true);
+  });
+
+  it("requires every checklist item and counts progress per item", () => {
+    const ssi = getTemplate("site-inspection");
+    const r = validate(ssi, {}, []);
+    expect(r.valid).toBe(false);
+    expect(Object.values(r.fieldErrors).some((e) => /Answer every item/.test(e))).toBe(true);
+    const before = progress(ssi, {}, []);
+    const after = progress(ssi, { fall_items: { edges: { r: "pass" } } }, []);
+    expect(after.done).toBe(before.done + 1);
+    expect(before.total).toBeGreaterThan(25);
+  });
+});
+

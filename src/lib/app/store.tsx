@@ -31,6 +31,10 @@ interface AppState {
   sync: SyncSnapshot;
   signedIn: (e: Employee) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Sign out, but first confirm when this person has drafts or unsent forms on the phone. */
+  askSignOut: () => void;
+  signOutAsked: boolean;
+  cancelSignOut: () => void;
   reloadDirectory: () => Promise<void>;
   employeeName: (id: string) => string;
   topicTitle: (id: string) => string;
@@ -54,6 +58,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [engine, setEngine] = useState<SyncEngine | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [syncTick, setSyncTick] = useState(0);
+  const [signOutAsked, setSignOutAsked] = useState(false);
   const toastId = useRef(0);
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "neutral") => {
@@ -102,6 +107,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const user = await a.currentUser().catch(() => null);
       const savedProject = await kv.get<string>("projectId");
       if (savedProject) setProjectIdState(savedProject);
+      eng.setOwner(user?.id ?? null);
       if (user) {
         setMe(user);
         await loadDirectory(a);
@@ -119,6 +125,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const signedIn = useCallback(
     async (e: Employee) => {
       setMe(e);
+      engine?.setOwner(e.id);
       if (adapter) await loadDirectory(adapter);
       setStatus("ready");
       void engine?.flush("manual");
@@ -128,10 +135,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await adapter?.signOut();
+    engine?.setOwner(null);
+    setSignOutAsked(false);
     setMe(null);
     setDir(null);
     setStatus("signed-out");
-  }, [adapter]);
+  }, [adapter, engine]);
 
   const reloadDirectory = useCallback(async () => {
     if (!adapter) return;
@@ -179,6 +188,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     sync,
     signedIn,
     signOut,
+    askSignOut: () => setSignOutAsked(true),
+    signOutAsked,
+    cancelSignOut: () => setSignOutAsked(false),
     reloadDirectory,
     employeeName,
     topicTitle,

@@ -5,7 +5,7 @@ import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 
 const base = process.env.BASE_PATH ?? "/jobsite-safety-portal";
-const port = Number(process.argv[2] ?? process.env.PORT ?? 4391);
+const port = Number(process.argv[2] ?? process.env.PORT ?? 4393);
 const root = join(process.cwd(), "out");
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",

@@ -12,7 +12,7 @@ import { submitDraft } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import { getPosition, getWeather } from "@/lib/conditions";
 import type { Draft, Submission } from "@/lib/data/types";
-import { blobs, drafts } from "@/lib/device/db";
+import { blobs, draftOwner, drafts } from "@/lib/device/db";
 import { diffValues, invalidateSignatures, isVisible, progress, pruneHidden, sectionProgress, slotsVoidedBy, validate } from "@/lib/forms/engine";
 import { findTemplate } from "@/lib/forms/templates";
 import type { Field } from "@/lib/forms/schema";
@@ -28,11 +28,14 @@ export default function FillPage() {
 
 function Fill() {
   const id = useSearchParams().get("d");
+  const { me } = useApp();
   const [draft, setDraft] = useState<Draft | null | undefined>(undefined);
   useEffect(() => {
     if (!id) return setDraft(null);
-    drafts.get(id).then((d) => setDraft(d && d.state === "editing" ? d : null));
-  }, [id]);
+    if (!me) return;
+    // Drafts are private to the person who started them, even on a shared phone.
+    drafts.get(id).then((d) => setDraft(d && d.state === "editing" && draftOwner(d) === me.id ? d : null));
+  }, [id, me]);
 
   if (draft === undefined)
     return (
@@ -65,6 +68,7 @@ function Editor({ initial }: { initial: Draft }) {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [errorStep, setErrorStep] = useState(0);
   const [original, setOriginal] = useState<Submission | null>(null);
   const dirty = useRef(false);
 
@@ -134,11 +138,25 @@ function Editor({ initial }: { initial: Draft }) {
           }
         }
       },
+      capture: async (fieldKey: string, files: File[]) => {
+        const ids: string[] = [];
+        for (const f of files) {
+          try {
+            const a = await addAttachment(f, fieldKey, "photo");
+            ids.push(a.id);
+            setDraft((d) => ({ ...d, attachments: [...d.attachments, a] }));
+          } catch (e) {
+            toast((e as Error).message, "bad");
+          }
+        }
+        return ids;
+      },
       removeAttachment: (aid) => {
         void blobs.delete(aid);
         setDraft((d) => {
           const a = d.attachments.find((x) => x.id === aid);
-          const field = a?.fieldId;
+          // Checklist item photos ("field.item") are unlinked by the checklist itself.
+          const field = a?.fieldId && !a.fieldId.includes(".") ? a.fieldId : undefined;
           return {
             ...d,
             attachments: d.attachments.filter((x) => x.id !== aid),
@@ -170,12 +188,18 @@ function Editor({ initial }: { initial: Draft }) {
     [original, template, changes, draft.signatures, me],
   );
   const check = useMemo(() => {
-    const r = validate(template, draft.values, shownSignatures);
+    const r = validate(template, draft.values, shownSignatures, { submitterId: draft.context.employee.id });
     // A revision can be saved before everyone re-signs; the record then shows as needing signatures.
     return isRevision ? { ...r, signatureErrors: {}, valid: Object.keys(r.fieldErrors).length === 0 } : r;
   }, [template, draft.values, shownSignatures, isRevision]);
   const prog = progress(template, draft.values, shownSignatures);
   const sections = sectionProgress(template, draft.values);
+
+  const errorIds = useMemo(() => {
+    const order = [...template.sections.flatMap((sec) => sec.fields.map((f) => f.id)), ...template.signatures.map((sl) => `sig-${sl.id}`)];
+    const bad = new Set([...Object.keys(check.fieldErrors), ...Object.keys(check.signatureErrors).map((k) => `sig-${k}`)]);
+    return order.filter((id) => bad.has(id));
+  }, [template, check]);
 
   if (!me || !dir) return null;
   const supervisors = project ? [project.superintendentId, project.pmId, ...project.personnelIds.filter((pid) => dir.employees.find((e) => e.id === pid)?.roles.includes("foreman"))].filter(Boolean) as string[] : [];
@@ -188,13 +212,15 @@ function Editor({ initial }: { initial: Draft }) {
   }
 
   async function onSubmit() {
-    setShowErrors(true);
     if (!check.valid) {
-      const n = Object.keys(check.fieldErrors).length + Object.keys(check.signatureErrors).length;
-      toast(`${n} ${n === 1 ? "thing needs" : "things need"} attention`, "bad");
-      if (check.firstErrorId) jumpTo(check.firstErrorId);
+      // Each tap steps to the next thing to fix, in form order.
+      const next = errorIds[showErrors ? (errorStep + 1) % errorIds.length : 0];
+      setErrorStep(showErrors ? (errorStep + 1) % errorIds.length : 0);
+      setShowErrors(true);
+      if (next) jumpTo(next);
       return;
     }
+    setShowErrors(true);
     if (isRevision) return setReviewOpen(true);
     await send();
   }
@@ -205,7 +231,16 @@ function Editor({ initial }: { initial: Draft }) {
     const d = { ...draftRef.current, updatedAt: new Date().toISOString() };
     await drafts.put(d);
     await submitDraft(d, engine, reason);
-    toast(navigator.onLine ? "Submitted. Sending to the office…" : "Saved on this phone. It sends when you have signal.", "ok");
+    toast(
+      isRevision
+        ? navigator.onLine
+          ? "Revision saved. Sending…"
+          : "Revision saved on this phone. It sends when you have signal."
+        : navigator.onLine
+          ? "Submitted. Sending to the office…"
+          : "Saved on this phone. It sends when you have signal.",
+      "ok",
+    );
     router.replace(isRevision ? `/forms/view/?id=${d.revisionOf!.submissionId}` : "/forms/?tab=mine");
   }
 
@@ -218,15 +253,20 @@ function Editor({ initial }: { initial: Draft }) {
   let sectionNo = 0;
   return (
     <Screen
+      wide
       title={isRevision ? `Revise ${template.name}` : template.name}
       back={() => router.back()}
       actions={
-        <button onClick={() => setConfirmDiscard(true)} className="press hidden h-10 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-ink-3 hover:bg-ink/[0.05] hover:text-bad lg:inline-flex">
-          <Icon name="trash" size={17} /> {isRevision ? "Cancel revision" : "Discard"}
+        <button
+          onClick={() => setConfirmDiscard(true)}
+          aria-label={isRevision ? "Cancel revision" : "Discard draft"}
+          className="press inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-ink-3 hover:bg-ink/[0.05] hover:text-bad"
+        >
+          <Icon name="trash" size={19} /> <span className="hidden lg:inline">{isRevision ? "Cancel revision" : "Discard"}</span>
         </button>
       }
     >
-      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_240px] lg:gap-14">
+      <div className="mx-auto max-w-[1080px] lg:grid lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-16">
         <div className="min-w-0">
           <header className="pt-2 pb-6">
             <div className="label-mono flex items-center gap-2">
@@ -248,7 +288,7 @@ function Editor({ initial }: { initial: Draft }) {
             </div>
           )}
 
-          <ContextBlock ctx={draft.context} wantGps={template.context.gps} wantWeather={template.context.weather} />
+          <ContextBlock ctx={draft.context} wantGps={template.context.gps} wantWeather={template.context.weather} collapsible />
 
           {template.sections.map((section) => {
             const fields = section.fields.filter((f) => isVisible(f, draft.values));
@@ -268,7 +308,7 @@ function Editor({ initial }: { initial: Draft }) {
                 <div className="grid gap-x-5 gap-y-6 sm:grid-cols-2">
                   {fields.map((f) => (
                     <div key={f.id} className={cx("min-w-0 scroll-mt-24", !f.half && "sm:col-span-2")}>
-                      <FieldInput field={f} value={draft.values[f.id]} onChange={(v) => setValue(f.id, v)} error={showErrors ? check.fieldErrors[f.id] : null} env={env} />
+                      <FieldInput field={f} value={draft.values[f.id]} onChange={(v) => setValue(f.id, v)} error={showErrors ? check.fieldErrors[f.id] : null} env={env} sectionTitle={section.title} />
                     </div>
                   ))}
                 </div>
@@ -297,18 +337,19 @@ function Editor({ initial }: { initial: Draft }) {
             />
           </section>
 
-          <div className="sticky bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-10 -mx-5 mt-12 bg-paper/92 px-5 pt-3 pb-3 backdrop-blur-xl lg:bottom-0 lg:mx-0 lg:px-0 lg:pb-6">
-            <div className="mb-2.5 h-1 overflow-hidden rounded-full bg-hair">
+          <div className="sticky bottom-0 z-10 -mx-5 mt-12 bg-paper px-5 pt-3 pb-[max(12px,var(--safe-bottom))] shadow-[0_-1px_0_var(--color-hair)] lg:mx-0 lg:px-0 lg:pb-6 lg:shadow-none">
+            <div className="mb-2.5 h-1 overflow-hidden rounded-full bg-hair" aria-hidden="true">
               <div className="h-full rounded-full bg-accent transition-[width] duration-500 ease-[var(--ease-out)]" style={{ width: `${Math.round(prog.ratio * 100)}%` }} />
             </div>
-            <div className="flex items-center gap-3">
-              <button onClick={() => setConfirmDiscard(true)} className="press flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] text-ink-3 shadow-[inset_0_0_0_1px_var(--color-hair-2)] hover:text-bad lg:hidden" aria-label="Discard draft">
-                <Icon name="trash" size={21} />
-              </button>
-              <Button variant="primary" size="lg" className="min-w-0 flex-1" onClick={onSubmit} loading={submitting} data-testid="submit-form" iconRight="arrow">
-                {isRevision ? "Save revision" : check.valid ? "Submit" : `Submit · ${prog.done}/${prog.total}`}
+            {showErrors && !check.valid ? (
+              <Button variant="primary" size="lg" block onClick={onSubmit} data-testid="submit-form" iconRight="arrow" className="bg-bad hover:bg-[#a02f24]">
+                {errorIds.length} to fix · Next
               </Button>
-            </div>
+            ) : (
+              <Button variant="primary" size="lg" block onClick={onSubmit} loading={submitting} data-testid="submit-form" iconRight="arrow">
+                {isRevision ? "Save revision" : check.valid ? "Submit" : `Submit · ${prog.done} of ${prog.total}`}
+              </Button>
+            )}
           </div>
         </div>
 

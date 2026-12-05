@@ -33,12 +33,12 @@ test("password reset sets a new password", async ({ page }) => {
 test("tiles follow roles", async ({ page, browser }) => {
   await signInAs(page, "employee");
   await expect(page.getByTestId("tile-forms")).toBeVisible();
-  await expect(page.getByTestId("tile-records")).toHaveCount(0);
-  await expect(page.getByTestId("tile-people")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Records" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /People/ })).toHaveCount(0);
   const admin = await (await browser.newContext({ viewport: page.viewportSize()! })).newPage();
   await signInAs(admin, "admin");
-  await expect(admin.getByTestId("tile-records")).toBeVisible();
-  await expect(admin.getByTestId("tile-people")).toBeVisible();
+  await expect(admin.getByTestId("office-today")).toBeVisible();
+  await expect(admin.getByRole("link", { name: "Records" }).first()).toBeVisible();
   await admin.context().close();
 });
 
@@ -47,4 +47,23 @@ test("manifest scope and start_url sit under the base path", async ({ request })
   expect(m.scope).toBe("/jobsite-safety-portal/");
   expect(m.start_url).toBe("/jobsite-safety-portal/home/");
   expect(m.display).toBe("standalone");
+});
+
+test("drafts stay private to the person who started them on a shared phone", async ({ page }) => {
+  await signInAs(page, "employee");
+  await page.goto("forms/?cat=incident");
+  await page.getByTestId("start-near-miss").click();
+  await page.waitForURL(/forms\/fill/);
+  const url = page.url();
+  await page.getByLabel("Where on site").fill("Gate 2");
+  await page.waitForTimeout(800);
+  await page.goto("me/");
+  await page.getByTestId("sign-out").click();
+  await page.getByTestId("confirm-sign-out").click();
+  await page.waitForURL(/sign-in/);
+  await page.getByTestId("as-foreman").click();
+  await page.waitForURL(/home/);
+  await expect(page.getByText("On this phone")).toHaveCount(0);
+  await page.goto(url);
+  await expect(page.getByText("This draft isn’t on this phone")).toBeVisible();
 });

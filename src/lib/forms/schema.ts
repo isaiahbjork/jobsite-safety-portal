@@ -17,6 +17,8 @@ interface FieldBase {
   showIf?: Condition;
   /** Half-width on wide screens. Phones always stack. */
   half?: boolean;
+  /** Start a new form with this value copied from the last one filed on the same project (crews, subs, equipment). */
+  carryForward?: boolean;
 }
 
 export interface TextField extends FieldBase {
@@ -153,6 +155,8 @@ export interface FormTemplate {
   context: { gps: boolean; weather: boolean };
   sections: Section[];
   signatures: SignatureSlot[];
+  /** Date field that sets the record's form date (e.g. a report filed the morning after). Defaults to the start date. */
+  dateField?: string;
   /** Field ids used to build the one-line summary in lists and the records table. */
   summary?: string[];
 }
@@ -169,6 +173,8 @@ export const CATEGORY_LABEL: Record<FormCategory, string> = {
 export interface ChecklistAnswer {
   r: "pass" | "fail" | "na" | null;
   note?: string;
+  /** Attachment ids of photos taken for this item. */
+  photos?: string[];
 }
 
 export type TableRow = Record<string, string> & { _id: string };

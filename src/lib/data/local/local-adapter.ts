@@ -13,7 +13,7 @@ import LIBRARY from "../library.json";
 import type { Division, Employee, LibraryDocument, Project, RecordQuery, Submission, SubmissionVersion, ToolboxTopic } from "../types";
 import { getMeta, serverDb, setMeta, SERVER_DB, resetServerDbHandle, type ServerDb } from "./server-db";
 
-export const SEED_VERSION = 7;
+export const SEED_VERSION = 8;
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export interface LocalAdapterOptions {
@@ -471,7 +471,7 @@ export class LocalAdapter implements DataAdapter {
     if (submission.submittedBy !== me.id) throw new RejectedError("Signed in as someone else");
     const managed = await this.managedDivisions(me);
     if (!canAccessProject(me, project, managed)) throw new RejectedError("You’re not assigned to this project");
-    const check = validate(template, submission.values, submission.signatures);
+    const check = validate(template, submission.values, submission.signatures, { submitterId: submission.submittedBy });
     if (!check.valid) throw new RejectedError("Form is incomplete");
 
     await this.upload(item.payload.mediaIds, media);

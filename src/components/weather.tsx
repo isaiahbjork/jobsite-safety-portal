@@ -16,12 +16,12 @@ export function WeatherInline({ w, loading }: { w: WeatherReading | null; loadin
       </span>
     );
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5 text-ink-2">
+    <span className="inline-flex flex-wrap items-center gap-x-2 text-ink-2">
       <Icon name={KIND_ICON[weatherKind(w.code)]} size={18} className="text-ink" />
       <span className="tnum font-semibold text-ink">{w.tempF}°F</span>
       <span>{w.description}</span>
-      {w.windMph !== null && <span className="text-ink-3">· wind {w.windMph} mph</span>}
-      {w.source === "cached" && <span className="text-ink-4">· as of {fmtTime(w.observedAt)}</span>}
+      {w.windMph !== null && <span className="whitespace-nowrap text-ink-3">wind {w.windMph} mph</span>}
+      {w.source === "cached" && <span className="whitespace-nowrap text-ink-3">as of {fmtTime(w.observedAt)}</span>}
     </span>
   );
 }

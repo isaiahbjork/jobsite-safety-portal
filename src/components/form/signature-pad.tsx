@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { cx } from "../ui";
 
 const W = 600;
-const H = 200;
+const H = 400;
 
 /** Draws strokes with a pressure-free, velocity-smoothed line. Used by the pad and for stored signatures. */
 function paint(ctx: CanvasRenderingContext2D, strokes: Stroke[], scale: number) {
@@ -83,7 +83,7 @@ export function SignaturePad({ onChange, label }: { onChange: (strokes: Stroke[]
           aria-label={label}
           role="img"
           data-testid="signature-pad"
-          className="block aspect-[3/1] w-full touch-none rounded-[14px] bg-surface shadow-[inset_0_0_0_1px_var(--color-hair-2)]"
+          className="mx-auto block aspect-[3/2] w-full max-w-[calc(52dvh*1.5)] touch-none rounded-[14px] bg-surface shadow-[inset_0_0_0_1px_var(--color-hair-2)]"
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             drawing.current = { points: [point(e)] };
@@ -107,7 +107,7 @@ export function SignaturePad({ onChange, label }: { onChange: (strokes: Stroke[]
           }}
           onPointerCancel={() => (drawing.current = null)}
         />
-        <div className="pointer-events-none absolute right-6 bottom-[26%] left-6 flex items-end gap-2">
+        <div className="pointer-events-none absolute right-6 bottom-[22%] left-6 mx-auto flex max-w-[calc(52dvh*1.5-48px)] items-end gap-2">
           <span className="text-[20px] leading-none text-ink-4">×</span>
           <span className="mb-[3px] h-px flex-1 bg-hair-2" />
         </div>

@@ -350,6 +350,7 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
           hours: "8",
         }));
         const values: FormValues = {
+          report_date: ymd(date),
           crew: present.length ? present : [crew[0].id],
           crew_hours: pick([8, 8, 8, 8.5, 9, 10]),
           start_time: pick(["06:30", "07:00", "07:00", "06:00"]),

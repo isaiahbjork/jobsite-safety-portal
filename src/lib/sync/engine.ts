@@ -27,6 +27,8 @@ export interface OutboxItem<P = unknown> {
   syncedAt: number | null;
   serverId: string | null;
   duplicate: boolean;
+  /** Employee who queued it. Only that person's session sends it, so a shared phone never submits as someone else. */
+  ownerId?: string;
   payload: P;
 }
 
@@ -103,6 +105,7 @@ export interface EnqueueInput<P> {
   payload: P;
   idempotencyKey?: string;
   id?: string;
+  ownerId?: string;
 }
 
 export function uuid(): string {
@@ -127,6 +130,8 @@ export class SyncEngine {
   private syncedListeners = new Set<ItemListener>();
   private cache: OutboxItem[] = [];
   private flushing = false;
+  /** undefined: no owner filtering (tests, single-user). null: signed out, send nothing owned. */
+  private owner: string | null | undefined = undefined;
 
   constructor(
     private store: OutboxStore,
@@ -148,8 +153,19 @@ export class SyncEngine {
     return () => this.syncedListeners.delete(fn);
   }
 
+  /** Scope the outbox to the signed-in employee (null when signed out). */
+  setOwner(id: string | null) {
+    this.owner = id;
+    this.emit();
+    if (id) void this.flush("start");
+  }
+
+  private mine(i: OutboxItem) {
+    return this.owner === undefined || !i.ownerId || i.ownerId === this.owner;
+  }
+
   snapshot(): SyncSnapshot {
-    const items = [...this.cache].sort((a, b) => b.createdAt - a.createdAt);
+    const items = this.cache.filter((i) => this.mine(i)).sort((a, b) => b.createdAt - a.createdAt);
     const waiting = items.filter((i) => i.status === "pending" || i.status === "failed");
     return {
       items,
@@ -202,6 +218,7 @@ export class SyncEngine {
       syncedAt: null,
       serverId: null,
       duplicate: false,
+      ownerId: input.ownerId,
       payload: input.payload,
     };
     await this.save(item as OutboxItem);
@@ -265,6 +282,7 @@ export class SyncEngine {
     // Triggers that mean "conditions changed" (online, app visible, tap) skip the backoff wait.
     const respectBackoff = respectsBackoff(reason);
     const queue = this.cache
+      .filter((i) => this.mine(i))
       .filter((i) => i.status === "pending" || i.status === "syncing" || (i.status === "failed" && !i.rejected && !respectBackoff))
       .sort((a, b) => a.createdAt - b.createdAt);
 
@@ -377,12 +395,12 @@ export function browserEnv(): SyncEnv {
 export function describeItem(item: Pick<OutboxItem, "status" | "attempts" | "rejected" | "lastError">) {
   switch (item.status) {
     case "pending":
-      return item.attempts > 0 ? "Saved on device · retrying" : "Saved on device";
+      return item.attempts > 0 ? "Waiting to send · retrying" : "Waiting to send";
     case "syncing":
-      return "Syncing";
+      return "Sending";
     case "synced":
       return "Synced";
     case "failed":
-      return item.rejected ? `Not accepted: ${item.lastError ?? "error"}` : "Sync failed · will retry";
+      return item.rejected ? `Not accepted: ${item.lastError ?? "error"}` : "Not sent · will retry";
   }
 }

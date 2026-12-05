@@ -9,6 +9,7 @@ const check = (id: string, label: string, items: [string, string][], description
       id: `${id}_items`,
       type: "checklist" as const,
       label,
+      required: true,
       noteOnFail: true,
       items: items.map(([itemId, itemLabel]) => ({ id: itemId, label: itemLabel })),
     },
@@ -17,7 +18,7 @@ const check = (id: string, label: string, items: [string, string][], description
 
 export const siteInspection: FormTemplate = {
   id: "site-inspection",
-  version: 4,
+  version: 5,
   code: "SSI",
   name: "Site Safety Inspection",
   category: "inspection",

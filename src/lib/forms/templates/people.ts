@@ -2,7 +2,7 @@ import type { FormTemplate } from "../schema";
 
 export const orientation: FormTemplate = {
   id: "orientation",
-  version: 2,
+  version: 3,
   code: "JSO",
   name: "Jobsite Orientation",
   category: "training",
@@ -41,6 +41,7 @@ export const orientation: FormTemplate = {
         {
           id: "topics",
           type: "checklist",
+          required: true,
           label: "Covered with the worker",
           labels: { pass: "Covered", fail: "Not yet", na: "N/A" },
           noNa: true,
@@ -81,7 +82,7 @@ const BODY_PARTS = [
 
 export const incident: FormTemplate = {
   id: "incident",
-  version: 3,
+  version: 4,
   code: "IAR",
   name: "Incident / Accident Report",
   category: "incident",
@@ -172,7 +173,7 @@ export const incident: FormTemplate = {
 
 export const nearMiss: FormTemplate = {
   id: "near-miss",
-  version: 2,
+  version: 3,
   code: "NMR",
   name: "Near Miss Report",
   category: "incident",

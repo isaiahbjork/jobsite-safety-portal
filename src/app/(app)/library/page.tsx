@@ -158,7 +158,7 @@ function Library() {
             </h2>
             <ul className="divide-y divide-hair border-y border-hair">
               {items.map((d, i) => (
-                <li key={d.id} className="flex min-h-[72px] items-center gap-3 py-3" data-testid="doc-row">
+                <li key={d.id} className={cx("flex min-h-[72px] items-center gap-3 py-3", manage && "flex-wrap sm:flex-nowrap")} data-testid="doc-row">
                   <button onClick={() => open(d, false)} className="group flex min-w-0 flex-1 items-center gap-3.5 text-left" aria-label={`Open ${d.title}`}>
                     <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-ink/[0.05] text-ink-2">
                       {opening === d.id ? <Spinner /> : <Icon name={d.mimeType === "application/pdf" ? "pdf" : "file"} size={22} />}
@@ -175,8 +175,8 @@ function Library() {
                     </span>
                   </button>
                   {manage ? (
-                    <div className="flex shrink-0 items-center">
-                      <span className="hidden sm:flex">
+                    <div className="-mt-2 flex w-full shrink-0 items-center justify-end pb-1 sm:mt-0 sm:w-auto sm:pb-0">
+                      <span className="flex">
                         <ActionIcon icon="chev-u" label={`Move ${d.title} up`} onClick={() => move(d, -1)} disabled={i === 0} />
                         <ActionIcon icon="chev-d" label={`Move ${d.title} down`} onClick={() => move(d, 1)} disabled={i === items.length - 1} />
                       </span>

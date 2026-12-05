@@ -46,10 +46,13 @@ export function resetDeviceDb() {
   dbPromise = null;
 }
 
+export const draftOwner = (d: Draft) => d.ownerId ?? d.context.employee.id;
+
 export const drafts = {
-  async list() {
+  /** Drafts on this device. Pass the signed-in employee to see only theirs. */
+  async list(ownerId?: string) {
     const db = await deviceDb();
-    return (await db.getAll("drafts")).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return (await db.getAll("drafts")).filter((d) => !ownerId || draftOwner(d) === ownerId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   },
   async get(id: string) {
     return (await deviceDb()).get("drafts", id);

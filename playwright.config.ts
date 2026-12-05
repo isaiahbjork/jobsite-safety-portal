@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // Runs against the production static export (npm run build first), served under the Pages base path.
-const PORT = 4391;
+const PORT = 4393;
 export default defineConfig({
   testDir: "tests/e2e",
   timeout: 60_000,

@@ -9,9 +9,9 @@
   --color-ink: #141518;
   --color-ink-2: #3a3d43;
   --color-ink-3: #64676e;
-  --color-ink-4: #9a9ca1;
+  --color-ink-4: #6f7278;
   --color-hair: #e2dfd8;
-  --color-hair-2: #cfcbc2;
+  --color-hair-2: #a29d92;
   --color-accent: #f2601d;
   --color-accent-2: #e2510f;
   --color-accent-ink: #a9410c;
@@ -105,7 +105,7 @@ body {
   width: 100%;
   min-height: 52px;
   background: var(--color-surface);
-  border: 1px solid var(--color-hair-2);
+  border: 1.5px solid #948f85;
   border-radius: 12px;
   padding: 13px 15px;
   font-size: 17px;
@@ -120,7 +120,7 @@ body {
   color: var(--color-ink-4);
 }
 .field:hover {
-  border-color: #b9b5ab;
+  border-color: #6f6b62;
 }
 .field:focus {
   outline: none;

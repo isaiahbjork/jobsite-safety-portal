@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { usePdf } from "@/components/form/record";
 import { Icon } from "@/components/icons";
 import { Screen } from "@/components/shell";
@@ -32,17 +32,66 @@ interface Filters {
 const NO_FILTERS: Filters = { projectId: "", divisionIds: [], templateIds: [], employeeId: "", from: "", to: "", status: "", revised: "", text: "" };
 
 export default function RecordsPage() {
+  return (
+    <Suspense fallback={null}>
+      <Records />
+    </Suspense>
+  );
+}
+
+/** Filters live in the URL, so opening a record and coming back keeps the view (and links can be shared). */
+function readParams(sp: URLSearchParams, today: Date) {
+  const list = (k: string) => (sp.get(k) ? sp.get(k)!.split(",") : []);
+  const m = sp.get("month")?.match(/^(\d{4})-(\d{2})$/);
+  return {
+    month: m ? { y: +m[1], m: +m[2] - 1 } : { y: today.getFullYear(), m: today.getMonth() },
+    day: sp.get("day"),
+    f: {
+      projectId: sp.get("project") ?? "",
+      divisionIds: list("division"),
+      templateIds: list("form"),
+      employeeId: sp.get("by") ?? "",
+      from: sp.get("from") ?? "",
+      to: sp.get("to") ?? "",
+      status: (sp.get("status") ?? "") as Filters["status"],
+      revised: (sp.get("revised") ?? "") as Filters["revised"],
+      text: sp.get("q") ?? "",
+    },
+  };
+}
+
+function Records() {
   const { adapter, tiles, dir, syncTick, employeeName, topicTitle, toast } = useApp();
   const router = useRouter();
+  const sp = useSearchParams();
   const today = new Date();
-  const [month, setMonth] = useState({ y: today.getFullYear(), m: today.getMonth() });
-  const [day, setDay] = useState<string | null>(null);
-  const [f, setF] = useState<Filters>(NO_FILTERS);
+  const [init] = useState(() => readParams(new URLSearchParams(sp.toString()), today));
+  const [month, setMonth] = useState(init.month);
+  const [day, setDay] = useState<string | null>(init.day);
+  const [f, setF] = useState<Filters>(init.f);
+  const [calOpen, setCalOpen] = useState(false);
   const [rows, setRows] = useState<Submission[] | null>(null);
   const [sheet, setSheet] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [zip, setZip] = useState<{ done: number; total: number } | null>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(init.f.text);
+
+  useEffect(() => {
+    const q = new URLSearchParams();
+    q.set("month", `${month.y}-${pad(month.m + 1)}`);
+    if (day) q.set("day", day);
+    if (f.projectId) q.set("project", f.projectId);
+    if (f.divisionIds.length) q.set("division", f.divisionIds.join(","));
+    if (f.templateIds.length) q.set("form", f.templateIds.join(","));
+    if (f.employeeId) q.set("by", f.employeeId);
+    if (f.from) q.set("from", f.from);
+    if (f.to) q.set("to", f.to);
+    if (f.status) q.set("status", f.status);
+    if (f.revised) q.set("revised", f.revised);
+    if (f.text) q.set("q", f.text);
+    const next = `?${q.toString()}`;
+    if (next !== window.location.search) window.history.replaceState(null, "", `${window.location.pathname}${next}`);
+  }, [month, day, f]);
   const { build, download } = usePdf();
   const lookups = useMemo(() => ({ employeeName, topicTitle }), [employeeName, topicTitle]);
 
@@ -85,6 +134,13 @@ export default function RecordsPage() {
     return rows.filter((r) => r.formDate.startsWith(monthKey));
   }, [rows, day, ranged, monthKey]);
 
+  // Selection only ever covers what's on screen, so the ZIP count matches the archive.
+  useEffect(() => {
+    if (!list) return;
+    const shown = new Set(list.map((r) => r.id));
+    setSelected((sel) => (sel.size && [...sel].some((id) => !shown.has(id)) ? new Set([...sel].filter((id) => shown.has(id))) : sel));
+  }, [list]);
+
   const allChecked = !!list?.length && list.every((r) => selected.has(r.id));
   const activeCount = f.divisionIds.length + f.templateIds.length + (f.employeeId ? 1 : 0) + (f.from || f.to ? 1 : 0) + (f.status ? 1 : 0) + (f.revised ? 1 : 0);
 
@@ -92,7 +148,7 @@ export default function RecordsPage() {
     return (
       <Screen title="Records">
         <Empty icon="locked" title="Records aren’t on your account">
-          Ask an administrator for the Records tile.
+          Ask an administrator to give you access to Records.
         </Empty>
       </Screen>
     );
@@ -125,6 +181,38 @@ export default function RecordsPage() {
     } finally {
       setZip(null);
     }
+  }
+
+  function csvDownload(rowsOut: string[][], name: string) {
+    const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
+    downloadBytes(new Blob([rowsOut.map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv" }), name, "text/csv");
+  }
+
+  function exportCsv(rows: Submission[]) {
+    const head = ["record_id", "form", "project_number", "project", "division", "form_date", "submitted_by", "submitted_at", "status", "version", "revised_by", "revised_at", "summary"];
+    csvDownload(
+      [
+        head,
+        ...rows.map((s) => {
+          const t = findTemplate(s.templateId);
+          return [s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, dir?.divisions.find((d) => d.id === s.divisionId)?.name ?? "", s.formDate, s.submittedByName, s.submittedAt, s.status, String(s.version), s.revisedByName ?? "", s.revisedAt ?? "", t ? summarize(t, s.values, lookups) : ""];
+        }),
+      ],
+      `halvard-records-${ymd(new Date())}.csv`,
+    );
+  }
+
+  /** Payroll: one row per person per daily report, with the hours reported. */
+  function exportHours(rows: Submission[]) {
+    const out = [["date", "project_number", "project", "employee_number", "employee", "hours", "record_id"]];
+    for (const s of rows.filter((r) => r.templateId === "daily-report").sort((a, b) => a.formDate.localeCompare(b.formDate))) {
+      const hours = typeof s.values.crew_hours === "number" ? String(s.values.crew_hours) : "";
+      for (const id of (s.values.crew as string[]) ?? []) {
+        const e = dir?.employees.find((x) => x.id === id);
+        out.push([s.formDate, s.context.project.number, s.context.project.name, e?.employeeNumber ?? "", employeeName(id), hours, s.id]);
+      }
+    }
+    csvDownload(out, `halvard-crew-hours-${ymd(new Date())}.csv`);
   }
 
   const shiftMonth = (n: number) => {
@@ -196,17 +284,17 @@ export default function RecordsPage() {
 
       <div className="mt-8 lg:grid lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[320px_minmax(0,1fr)] xl:gap-12">
         {/* Calendar */}
-        <section aria-label="Calendar" className={cx(ranged && "opacity-50")}>
+        <section aria-label="Calendar" className={cx(ranged && "hidden lg:block lg:opacity-40")}>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1">
-              <select className="field field-sm w-auto font-semibold" value={month.m} onChange={(e) => (setDay(null), setMonth({ ...month, m: +e.target.value }))} aria-label="Month">
+              <select className="field field-sm min-h-11 w-auto font-semibold" value={month.m} onChange={(e) => (setDay(null), setMonth({ ...month, m: +e.target.value }))} aria-label="Month">
                 {MONTHS.map((m, i) => (
                   <option key={m} value={i}>
                     {m}
                   </option>
                 ))}
               </select>
-              <select className="field field-sm w-auto" value={month.y} onChange={(e) => (setDay(null), setMonth({ ...month, y: +e.target.value }))} aria-label="Year">
+              <select className="field field-sm min-h-11 w-auto" value={month.y} onChange={(e) => (setDay(null), setMonth({ ...month, y: +e.target.value }))} aria-label="Year">
                 {years.map((y) => (
                   <option key={y}>{y}</option>
                 ))}
@@ -217,36 +305,48 @@ export default function RecordsPage() {
               <IconButton icon="chev-r" label="Next month" onClick={() => shiftMonth(1)} />
             </div>
           </div>
-          <MonthGrid y={month.y} m={month.m} byDay={byDay} day={day} onDay={(d) => setDay(d === day ? null : d)} today={ymd(today)} />
+          <div className={cx(!calOpen && "hidden lg:block")}>
+            <MonthGrid y={month.y} m={month.m} byDay={byDay} day={day} onDay={(d) => setDay(d === day ? null : d)} today={ymd(today)} />
+          </div>
+          <button onClick={() => setCalOpen((o) => !o)} className="mt-2 flex h-11 w-full items-center justify-center gap-1.5 rounded-[12px] text-[14.5px] font-semibold text-ink-2 hover:bg-ink/[0.04] lg:hidden" aria-expanded={calOpen}>
+            <Icon name="calendar" size={18} /> {calOpen ? "Hide calendar" : day ? `${fmtDate(day)} · show calendar` : "Pick a day"}
+          </button>
           {ranged && <p className="mt-3 text-[13.5px] text-ink-3">A date range is set, so the list shows the range instead of the calendar month.</p>}
         </section>
 
         {/* List */}
-        <section className="mt-10 min-w-0 lg:mt-0" aria-labelledby="list-h">
+        <section className="mt-6 min-w-0 lg:mt-0" aria-labelledby="list-h">
           <div className="flex min-h-12 items-center justify-between gap-3 border-b border-hair pb-2">
             <div className="flex items-center gap-3">
-              <button
-                role="checkbox"
-                aria-checked={allChecked}
-                aria-label="Select all shown"
-                onClick={() => setSelected(allChecked ? new Set() : new Set(list?.map((r) => r.id)))}
-                className={cx("flex h-[26px] w-[26px] items-center justify-center rounded-[8px]", allChecked ? "bg-ink text-white" : "bg-surface shadow-[inset_0_0_0_1.5px_var(--color-hair-2)]")}
-              >
-                {allChecked && <Icon name="check" size={17} strokeWidth={2.5} />}
-              </button>
+              <RowCheck on={allChecked} onChange={() => setSelected(allChecked ? new Set() : new Set(list?.map((r) => r.id)))} label="Select all shown" />
               <h2 id="list-h" className="text-[16px] font-semibold">
                 {day ? fmtDate(day, { weekday: "long", month: "long", day: "numeric" }) : ranged ? "Date range" : `${MONTHS[month.m]} ${month.y}`}
                 <span className="tnum ml-2 font-normal text-ink-3">{list ? list.length : ""}</span>
               </h2>
             </div>
-            {selected.size > 0 && (
-              <div className="flex items-center gap-1">
-                <button className="h-10 px-2 text-[14px] font-semibold text-ink-3 hover:text-ink" onClick={() => setSelected(new Set())}>
-                  Clear
-                </button>
-                <Button size="sm" variant="primary" icon="archive" onClick={downloadZip} loading={!!zip} data-testid="download-zip">
-                  {zip ? `${zip.done}/${zip.total}` : `ZIP · ${selected.size}`}
+            <div className="flex items-center gap-1">
+              {selected.size === 0 && list && list.length > 0 && (
+                <Button size="sm" variant="ghost" icon="download" onClick={() => exportCsv(list)} className="h-11" data-testid="export-csv">
+                  CSV
                 </Button>
+              )}
+              {selected.size === 0 && list && list.some((r) => r.templateId === "daily-report") && (
+                <Button size="sm" variant="ghost" icon="people" onClick={() => exportHours(list)} className="hidden h-11 sm:inline-flex" data-testid="export-hours">
+                  Crew hours
+                </Button>
+              )}
+            </div>
+            {selected.size > 0 && (
+              <div className="fixed inset-x-0 bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-20 flex items-center justify-between gap-2 bg-ink px-5 py-3 text-white lg:static lg:bg-transparent lg:p-0 lg:text-ink">
+                <span className="tnum text-[15px] font-semibold lg:hidden">{selected.size} selected</span>
+                <span className="flex items-center gap-1">
+                  <button className="h-11 px-3 text-[14.5px] font-semibold opacity-80 hover:opacity-100 lg:text-ink-3" onClick={() => setSelected(new Set())}>
+                    Clear
+                  </button>
+                  <Button size="sm" variant="accent" icon="archive" onClick={downloadZip} loading={!!zip} data-testid="download-zip" className="h-11">
+                    {zip ? `${zip.done}/${zip.total}` : `ZIP · ${selected.size}`}
+                  </Button>
+                </span>
               </div>
             )}
           </div>
@@ -465,11 +565,9 @@ function MonthGrid({ y, m, byDay, day, onDay, today }: { y: number; m: number; b
             >
               <span className={cx("tnum leading-none", n > 0 && !on && "font-semibold text-ink")}>{Number(c.slice(-2))}</span>
               {n > 0 && (
-                <span className="tnum mt-1 flex items-center gap-0.5 text-[10.5px] leading-none font-semibold">
-                  <span
-                    className={cx("h-1.5 rounded-full", on ? "bg-white" : warn ? "bg-warn" : "bg-accent")}
-                    style={{ width: `${6 + Math.round((n / max) * 10)}px`, opacity: on ? 1 : 0.45 + (n / max) * 0.55 }}
-                  />
+                <span className={cx("tnum mt-1 flex items-center gap-1 text-[11px] leading-none font-semibold", on ? "text-white" : "text-ink-3")}>
+                  <span className={cx("h-1.5 w-1.5 rounded-full", on ? "bg-white" : warn ? "bg-warn" : "bg-accent")} style={{ opacity: on ? 1 : 0.5 + (n / max) * 0.5 }} />
+                  {n}
                 </span>
               )}
             </button>

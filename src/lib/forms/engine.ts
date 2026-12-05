@@ -170,9 +170,12 @@ export function validateField(field: Field, value: unknown): string | null {
       return null;
     case "checklist": {
       const answers = value as Record<string, ChecklistAnswer>;
-      if (field.required && field.items.some((i) => !answers[i.id]?.r)) return "Answer every item";
       if (field.noteOnFail && field.items.some((i) => answers[i.id]?.r === "fail" && !answers[i.id]?.note?.trim()))
         return "Add a note for each item at risk";
+      if (field.required && field.items.some((i) => !answers[i.id]?.r)) {
+        const left = field.items.filter((i) => !answers[i.id]?.r).length;
+        return `Answer every item (${left} left)`;
+      }
       return null;
     }
     case "table": {
@@ -199,7 +202,19 @@ export function validSignatures(signatures: Signature[], slotId: string) {
   return signatures.filter((s) => s.slot === slotId && s.valid);
 }
 
-export function validate(template: FormTemplate, values: FormValues, signatures: Signature[] = []): ValidationResult {
+/** Everyone ticked on the form's crew list, minus the person filling it in (they sign their own slot). */
+export function crewToSign(template: FormTemplate, values: FormValues, submitterId?: string): string[] {
+  for (const { field } of eachField(template))
+    if (field.type === "personnel" && isVisible(field, values) && Array.isArray(values[field.id])) return (values[field.id] as string[]).filter((id) => id !== submitterId);
+  return [];
+}
+
+export interface ValidateOptions {
+  /** The person filling the form in. Crew slots need every other ticked attendee. */
+  submitterId?: string;
+}
+
+export function validate(template: FormTemplate, values: FormValues, signatures: Signature[] = [], opts: ValidateOptions = {}): ValidationResult {
   const fieldErrors: Record<string, string> = {};
   let firstErrorId: string | null = null;
   for (const { field } of eachField(template)) {
@@ -212,7 +227,19 @@ export function validate(template: FormTemplate, values: FormValues, signatures:
   }
   const signatureErrors: Record<string, string> = {};
   for (const slot of template.signatures) {
-    if (slot.required && validSignatures(signatures, slot.id).length === 0) {
+    const valid = validSignatures(signatures, slot.id);
+    if (slot.required && slot.who === "crew") {
+      const crew = crewToSign(template, values, opts.submitterId);
+      const missing = crew.filter((id) => !valid.some((sg) => sg.signerId === id));
+      if (missing.length || valid.length === 0) {
+        signatureErrors[slot.id] = missing.length
+          ? `${missing.length} of ${crew.length} crew haven’t signed. Collect their signatures or untick anyone who wasn’t there.`
+          : "Signature required";
+        firstErrorId ??= `sig-${slot.id}`;
+      }
+      continue;
+    }
+    if (slot.required && valid.length === 0) {
       signatureErrors[slot.id] = "Signature required";
       firstErrorId ??= `sig-${slot.id}`;
     }
@@ -230,9 +257,18 @@ export function sectionProgress(template: FormTemplate, values: FormValues) {
   return template.sections.map((section) => {
     const fields = visibleFields(section, values).filter(isInputField);
     const required = fields.filter((f) => f.required);
-    const done = required.filter((f) => !validateField(f, values[f.id])).length;
+    // A checklist counts per item, so a 31-item inspection moves the bar item by item.
+    const weight = (f: Field) => (f.type === "checklist" ? f.items.length : 1);
+    const answered = (f: Field) => {
+      if (f.type !== "checklist") return validateField(f, values[f.id]) ? 0 : 1;
+      const a = (values[f.id] as Record<string, ChecklistAnswer>) ?? {};
+      return f.items.filter((i) => a[i.id]?.r && !(f.noteOnFail && a[i.id]?.r === "fail" && !a[i.id]?.note?.trim())).length;
+    };
+    const total = required.reduce((n, f) => n + weight(f), 0);
+    const done = required.reduce((n, f) => n + answered(f), 0);
     const touched = fields.some((f) => !isEmpty(f, values[f.id]));
-    return { id: section.id, title: section.title, done, total: required.length, complete: done === required.length, touched };
+    const complete = required.every((f) => !validateField(f, values[f.id]));
+    return { id: section.id, title: section.title, done, total, complete, touched };
   });
 }
 
@@ -258,6 +294,7 @@ export function initialValues(template: FormTemplate, opts: { assignedPersonnel:
   for (const { field } of eachField(template)) {
     if (field.type === "personnel" && field.prefillAssigned) values[field.id] = [...opts.assignedPersonnel];
     if (field.type === "datetime" && field.required) values[field.id] = local;
+    if (field.type === "date" && field.required) values[field.id] = local.slice(0, 10);
     if (field.type === "table" && field.minRows) values[field.id] = Array.from({ length: field.minRows }, () => ({ _id: rowId() }));
   }
   return values;

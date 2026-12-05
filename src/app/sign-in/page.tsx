@@ -77,11 +77,6 @@ export default function SignInPage() {
         <FieldShell
           label="Password"
           htmlFor="password"
-          trailing={
-            <Link href={`/reset/${email ? `?email=${encodeURIComponent(email)}` : ""}`} className="text-[14px] font-medium text-ink-3 underline-offset-4 hover:text-ink hover:underline">
-              Forgot password?
-            </Link>
-          }
         >
           <input
             id="password"
@@ -93,6 +88,11 @@ export default function SignInPage() {
             aria-invalid={error ? true : undefined}
           />
         </FieldShell>
+        <div className="-mt-2 flex justify-end">
+            <Link href={`/reset/${email ? `?email=${encodeURIComponent(email)}` : ""}`} className="inline-flex h-11 items-center text-[14px] font-medium text-ink-3 underline-offset-4 hover:text-ink hover:underline">
+              Forgot password?
+            </Link>
+        </div>
         {error && (
           <p role="alert" className="flex items-center gap-2 text-[15px] font-medium text-bad">
             <Icon name="alert" size={18} /> {error}

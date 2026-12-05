@@ -59,8 +59,9 @@ export function SignatureSlots({
   /** Limit to these slots (re-signing a submitted record). */
   only?: string[];
 }) {
-  const [signing, setSigning] = useState<SignatureSlot | null>(null);
-  const crew = crewFromValues(template, values);
+  const [signing, setSigning] = useState<{ slot: SignatureSlot; round: number } | null>(null);
+  // The person filling the form signs their own slot, not the crew list.
+  const crew = crewFromValues(template, values).filter((id) => id !== me.id);
   const slots = template.signatures.filter((s) => !only || only.includes(s.id));
 
   return (
@@ -88,7 +89,7 @@ export function SignatureSlots({
             {(valid.length > 0 || voided.length > 0) && (
               <ul className="mt-3 divide-y divide-hair border-y border-hair">
                 {[...valid, ...voided].map((s) => (
-                  <li key={s.id} className="flex items-center gap-4 py-2.5" data-testid="signature-row">
+                  <li key={s.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:gap-4" data-testid="signature-row">
                     <div className="w-[150px] shrink-0 overflow-hidden">
                       <SignatureImage sig={s} />
                     </div>
@@ -98,7 +99,7 @@ export function SignatureSlots({
                         {s.signerRole} · {fmtDateTime(s.signedAt)}
                       </div>
                       {!s.valid && (
-                        <Pill tone="warn" icon="alert" className="mt-1">
+                        <Pill tone="warn" icon="alert" className="mt-1 h-auto min-h-6 py-0.5 whitespace-normal">
                           Void: {s.invalidatedReason?.toLowerCase() ?? "information changed"}
                         </Pill>
                       )}
@@ -120,7 +121,7 @@ export function SignatureSlots({
                 size="lg"
                 icon="pen"
                 className={cx("mt-3", error && "ring-2 ring-bad ring-offset-2 ring-offset-paper")}
-                onClick={() => setSigning(slot)}
+                onClick={() => setSigning({ slot, round: 0 })}
                 data-testid={`sign-${slot.id}`}
               >
                 {valid.length === 0 ? (slot.who === "submitter" ? "Sign" : "Collect signature") : slot.who === "crew" && crewLeft.length ? `Next signer (${crewLeft.length} left)` : "Add signer"}
@@ -130,19 +131,26 @@ export function SignatureSlots({
           </section>
         );
       })}
-      <SignSheet
-        slot={signing}
-        onClose={() => setSigning(null)}
-        me={me}
-        employees={employees}
-        crew={crew}
-        supervisors={supervisors}
-        signed={signatures.filter((s) => s.valid && s.slot === signing?.id).map((s) => s.signerId)}
-        onSign={(s) => {
-          onAdd(s);
-          setSigning(null);
-        }}
-      />
+      {signing && (
+        <SignSheet
+          key={`${signing.slot.id}-${signing.round}`}
+          slot={signing.slot}
+          onClose={() => setSigning(null)}
+          me={me}
+          employees={employees}
+          crew={crew}
+          supervisors={supervisors}
+          signed={signatures.filter((s) => s.valid && s.slot === signing.slot.id).map((s) => s.signerId)}
+          onSign={(s) => {
+            onAdd(s);
+            // Pass the phone: go straight to the next crew member who hasn't signed.
+            const signed = new Set([...signatures.filter((x) => x.valid && x.slot === signing.slot.id).map((x) => x.signerId), s.signerId]);
+            const left = signing.slot.who === "crew" ? crew.filter((id) => !signed.has(id)) : [];
+            setSigning(left.length ? { slot: signing.slot, round: signing.round + 1 } : null);
+          }}
+          progress={signing.slot.who === "crew" && crew.length ? { done: crew.filter((id) => signatures.some((x) => x.valid && x.slot === signing.slot.id && x.signerId === id)).length, total: crew.length } : undefined}
+        />
+      )}
     </div>
   );
 }
@@ -156,8 +164,10 @@ function SignSheet({
   supervisors,
   signed,
   onSign,
+  progress,
 }: {
-  slot: SignatureSlot | null;
+  slot: SignatureSlot;
+  progress?: { done: number; total: number };
   onClose: () => void;
   me: Employee;
   employees: Employee[];
@@ -166,38 +176,31 @@ function SignSheet({
   signed: (string | null)[];
   onSign: (s: Signature) => void;
 }) {
-  const [signer, setSigner] = useState<Signer | null>(null);
-  const [visitor, setVisitor] = useState("");
-  const [strokes, setStrokes] = useState<Stroke[]>([]);
-  const [key, setKey] = useState(0);
   const byId = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
   const asSigner = (e: Employee): Signer => ({ id: e.id, name: `${e.firstName} ${e.lastName}`, role: e.title });
-
   const choices: Employee[] = useMemo(() => {
-    if (!slot || slot.who === "submitter") return [];
+    if (slot.who === "submitter") return [];
     const ids = slot.who === "crew" ? crew : slot.who === "supervisor" ? supervisors : [...crew, ...supervisors];
     return [...new Set(ids)].map((id) => byId.get(id)).filter((e): e is Employee => !!e && !signed.includes(e.id));
   }, [slot, crew, supervisors, byId, signed]);
-
-  // Reset whenever a slot opens.
-  const [openFor, setOpenFor] = useState<string | null>(null);
-  if (slot && openFor !== slot.id) {
-    setOpenFor(slot.id);
-    setStrokes([]);
-    setVisitor("");
-    setKey((k) => k + 1);
-    setSigner(slot.who === "submitter" ? asSigner(me) : choices.length === 1 ? asSigner(choices[0]) : null);
-  }
-  if (!slot && openFor) setOpenFor(null);
+  const [signer, setSigner] = useState<Signer | null>(() =>
+    slot.who === "submitter" ? asSigner(me) : slot.who === "crew" && choices[0] ? asSigner(choices[0]) : choices.length === 1 ? asSigner(choices[0]) : null,
+  );
+  const [visitor, setVisitor] = useState("");
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const [open, setOpen] = useState(true);
 
   const who = signer ?? (visitor.trim() ? { id: null, name: visitor.trim(), role: "Visitor / subcontractor" } : null);
   const ready = who && strokes.length > 0 && strokes.reduce((n, s) => n + s.points.length, 0) > 6;
 
   return (
     <Sheet
-      open={!!slot}
-      onClose={onClose}
-      title={slot?.label}
+      open={open}
+      onClose={() => {
+        setOpen(false);
+        setTimeout(onClose, 250);
+      }}
+      title={progress ? `${slot.label} · ${progress.done + 1} of ${progress.total}` : slot.label}
       footer={
         <Button
           variant="primary"
@@ -207,7 +210,7 @@ function SignSheet({
           disabled={!ready}
           data-testid="confirm-signature"
           onClick={() => {
-            if (!slot || !who) return;
+            if (!who) return;
             onSign({
               id: `sg-${uuid()}`,
               slot: slot.id,
@@ -217,7 +220,7 @@ function SignSheet({
               signedAt: new Date().toISOString(),
               strokes,
               width: 600,
-              height: 200,
+              height: 400,
               image: strokesToPng(strokes),
               valid: true,
             });
@@ -227,7 +230,7 @@ function SignSheet({
         </Button>
       }
     >
-      {slot && (
+      {(
         <div className="space-y-5">
           {slot.who !== "submitter" && (
             <div>
@@ -281,7 +284,13 @@ function SignSheet({
             </p>
           )}
           <blockquote className="border-l-2 border-accent pl-3 text-[15.5px] leading-snug text-ink-2">{slot.attestation}</blockquote>
-          <SignaturePad key={key} onChange={setStrokes} label={`Signature pad for ${slot.label}`} />
+          {signer && slot.who === "crew" && (
+            <p className="text-[24px] leading-tight font-semibold tracking-[-0.02em]" data-testid="current-signer">
+              {signer.name}
+              <span className="block text-[14px] font-normal tracking-normal text-ink-3">Hand the phone to {signer.name.split(" ")[0]} to sign.</span>
+            </p>
+          )}
+          <SignaturePad onChange={setStrokes} label={`Signature pad for ${slot.label}`} />
           <p className="text-[13px] leading-snug text-ink-4">The time is set by the app when you sign and can’t be changed. If the signed information is edited later, this signature is voided and has to be collected again.</p>
         </div>
       )}

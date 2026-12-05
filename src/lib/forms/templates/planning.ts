@@ -20,7 +20,7 @@ const RISK: Option[] = [
 
 export const jha: FormTemplate = {
   id: "jha",
-  version: 2,
+  version: 3,
   code: "JHA",
   name: "Job Hazard Analysis",
   category: "planning",
@@ -83,7 +83,7 @@ export const jha: FormTemplate = {
 
 export const preTaskPlan: FormTemplate = {
   id: "pre-task-plan",
-  version: 3,
+  version: 4,
   code: "PTP",
   name: "Pre Task Plan",
   category: "planning",
@@ -120,6 +120,7 @@ export const preTaskPlan: FormTemplate = {
         {
           id: "readiness",
           type: "checklist",
+          required: true,
           label: "Readiness",
           labels: { pass: "Yes", fail: "No", na: "N/A" },
           noteOnFail: true,
@@ -148,7 +149,7 @@ export const preTaskPlan: FormTemplate = {
 
 export const craneLift: FormTemplate = {
   id: "crane-lift",
-  version: 2,
+  version: 3,
   code: "CLP",
   name: "Crane Lift / Pick Plan",
   category: "permit",
@@ -213,6 +214,7 @@ export const craneLift: FormTemplate = {
         {
           id: "precheck",
           type: "checklist",
+          required: true,
           label: "Pre-lift checks",
           labels: { pass: "Done", fail: "Not done", na: "N/A" },
           noteOnFail: true,

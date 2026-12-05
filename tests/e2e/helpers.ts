@@ -7,7 +7,7 @@ export async function signInAs(page: Page, role: string) {
 }
 
 /** Draw a short zig-zag on the open signature pad and confirm. */
-export async function sign(page: Page) {
+export async function sign(page: Page, waitHidden = true) {
   const pad = page.getByTestId("signature-pad");
   await expect(pad).toBeVisible();
   await page.waitForTimeout(600); // let the sheet finish sliding in
@@ -17,7 +17,8 @@ export async function sign(page: Page) {
   for (let i = 1; i <= 12; i++) await page.mouse.move(box.x + box.width * (0.15 + i * 0.05), box.y + box.height * (i % 2 ? 0.35 : 0.65), { steps: 3 });
   await page.mouse.up();
   await page.getByTestId("confirm-signature").click();
-  await expect(pad).toBeHidden();
+  if (waitHidden) await expect(pad).toBeHidden();
+  else await page.waitForTimeout(900);
 }
 
 export function isPhone(page: Page) {
@@ -30,4 +31,14 @@ export async function swReady(page: Page) {
     await navigator.serviceWorker.ready;
     if (!navigator.serviceWorker.controller) await new Promise((r) => navigator.serviceWorker.addEventListener("controllerchange", r, { once: true }));
   });
+}
+
+/** Every button in an open sheet footer sits inside the viewport. */
+export async function footerFits(page: Page) {
+  const vw = page.viewportSize()!.width;
+  const boxes = await page.getByRole("dialog").locator("button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.right]));
+  for (const [l, r] of boxes) {
+    expect(l).toBeGreaterThanOrEqual(-1);
+    expect(r).toBeLessThanOrEqual(vw + 1);
+  }
 }

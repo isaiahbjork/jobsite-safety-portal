@@ -2,8 +2,8 @@
 
 import { initialValues, pruneHidden } from "../forms/engine";
 import { getTemplate } from "../forms/templates";
-import type { Draft, Employee, FormContext, Project, Submission } from "../data/types";
-import type { RevisionPayload, SubmissionPayload } from "../data/adapter";
+import type { Draft, Employee, FormContext, FormValues, Project, Submission } from "../data/types";
+import type { DataAdapter, RevisionPayload, SubmissionPayload } from "../data/adapter";
 import { drafts } from "../device/db";
 import { uuid, type SyncEngine } from "../sync/engine";
 
@@ -23,7 +23,16 @@ export function projectContext(p: Project, employees: Employee[]): FormContext["
   };
 }
 
-export async function startDraft(templateId: string, project: Project, me: Employee, employees: Employee[]): Promise<Draft> {
+/** Values carried over from the last form of this type on the project (fields marked carryForward). */
+export function carriedValues(templateId: string, prior: Submission | null | undefined): FormValues {
+  if (!prior) return {};
+  const template = getTemplate(templateId);
+  const out: FormValues = {};
+  for (const s of template.sections) for (const f of s.fields) if (f.carryForward && prior.values[f.id] !== undefined) out[f.id] = structuredClone(prior.values[f.id]);
+  return out;
+}
+
+export async function startDraft(templateId: string, project: Project, me: Employee, employees: Employee[], prior?: Submission | null): Promise<Draft> {
   const template = getTemplate(templateId);
   const now = new Date();
   const active = new Set(employees.filter((e) => e.active).map((e) => e.id));
@@ -32,7 +41,7 @@ export async function startDraft(templateId: string, project: Project, me: Emplo
     id: uuid(),
     templateId,
     projectId: project.id,
-    values: initialValues(template, { assignedPersonnel: assigned, now }),
+    values: { ...initialValues(template, { assignedPersonnel: assigned, now }), ...carriedValues(templateId, prior) },
     signatures: [],
     attachments: [],
     context: {
@@ -45,13 +54,22 @@ export async function startDraft(templateId: string, project: Project, me: Emplo
     startedAt: now.toISOString(),
     updatedAt: now.toISOString(),
     state: "editing",
+    ownerId: me.id,
   };
   await drafts.put(draft);
   return draft;
 }
 
-export async function startRevision(s: Submission): Promise<Draft> {
-  const existing = (await drafts.list()).find((d) => d.revisionOf?.submissionId === s.id && d.state === "editing");
+/** Start a form, carrying forward subs/equipment etc. from the last one on the project when the backend has it. */
+export async function beginForm(adapter: DataAdapter | null, templateId: string, project: Project, me: Employee, employees: Employee[]) {
+  const template = getTemplate(templateId);
+  const carries = template.sections.some((s) => s.fields.some((f) => f.carryForward));
+  const prior = carries && adapter ? ((await adapter.listSubmissions({ projectIds: [project.id], templateIds: [templateId] }).catch(() => []))[0] ?? null) : null;
+  return startDraft(templateId, project, me, employees, prior);
+}
+
+export async function startRevision(s: Submission, me: Employee): Promise<Draft> {
+  const existing = (await drafts.list(me.id)).find((d) => d.revisionOf?.submissionId === s.id && d.state === "editing");
   if (existing) return existing;
   const draft: Draft = {
     id: uuid(),
@@ -64,6 +82,7 @@ export async function startRevision(s: Submission): Promise<Draft> {
     startedAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     state: "editing",
+    ownerId: me.id,
     revisionOf: { submissionId: s.id, baseVersion: s.version },
   };
   await drafts.put(draft);
@@ -95,7 +114,7 @@ export async function submitDraft(draft: Draft, engine: SyncEngine, reason?: str
       editedByName: draft.context.employee.name,
       mediaIds,
     };
-    return engine.enqueue({ kind: "revision", refId: draft.id, label, projectId: draft.projectId, payload, idempotencyKey: `rev-${draft.id}` });
+    return engine.enqueue({ kind: "revision", refId: draft.id, label, projectId: draft.projectId, payload, idempotencyKey: `rev-${draft.id}`, ownerId: draft.ownerId ?? draft.context.employee.id });
   }
 
   const payload: SubmissionPayload = {
@@ -108,7 +127,7 @@ export async function submitDraft(draft: Draft, engine: SyncEngine, reason?: str
       divisionId: draft.context.project.divisionId,
       submittedBy: draft.context.employee.id,
       submittedByName: draft.context.employee.name,
-      formDate: localDate(draft.startedAt),
+      formDate: (template.dateField && typeof values[template.dateField] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(values[template.dateField] as string) ? (values[template.dateField] as string) : localDate(draft.startedAt)),
       startedAt: draft.startedAt,
       values,
       signatures: draft.signatures,
@@ -117,5 +136,5 @@ export async function submitDraft(draft: Draft, engine: SyncEngine, reason?: str
     },
     mediaIds,
   };
-  return engine.enqueue({ kind: "submission", refId: draft.id, label, projectId: draft.projectId, payload, idempotencyKey: draft.id, id: `ob-${draft.id}` });
+  return engine.enqueue({ kind: "submission", refId: draft.id, label, projectId: draft.projectId, payload, idempotencyKey: draft.id, id: `ob-${draft.id}`, ownerId: draft.context.employee.id });
 }
