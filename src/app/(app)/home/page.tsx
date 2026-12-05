@@ -119,12 +119,12 @@ export default function HomePage() {
           )}
 
           <nav aria-label="Tools" className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-[18px] bg-hair shadow-[0_0_0_1px_var(--color-hair)] sm:grid-cols-3">
-            {tileDefs.map((t) => (
+            {tileDefs.map((t, i) => (
               <Link
                 key={t.href + t.label}
                 href={t.href}
                 data-testid={`tile-${t.tile}`}
-                className="press group flex min-h-[124px] flex-col justify-between bg-surface p-4 hover:bg-[#fdfcfa] active:bg-paper"
+                className={cx("press group flex min-h-[124px] flex-col justify-between bg-surface p-4 hover:bg-[#fdfcfa] active:bg-paper", i === tileDefs.length - 1 && lastSpan(tileDefs.length))}
               >
                 <span className={cx("flex h-11 w-11 items-center justify-center rounded-full", t.urgent ? "bg-accent-wash text-accent-ink" : "bg-ink/[0.05] text-ink")}>
                   <Icon name={t.icon} size={24} />
@@ -246,6 +246,13 @@ export default function HomePage() {
       <ProjectPicker open={pickOpen} onClose={() => setPickOpen(false)} onPick={(p) => setProjectId(p.id)} value={project?.id} />
     </Screen>
   );
+}
+
+/** The last tile stretches to fill the row, so the grid never shows an empty cell. */
+function lastSpan(n: number) {
+  const phone = n % 2 === 1 ? "col-span-2" : "";
+  const wide = n % 3 === 1 ? "sm:col-span-3" : n % 3 === 2 ? "sm:col-span-2" : "sm:col-span-1";
+  return cx(phone, wide);
 }
 
 function ProgressRing({ ratio }: { ratio: number }) {

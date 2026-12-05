@@ -305,7 +305,7 @@ function Editor({ initial }: { initial: Draft }) {
               <button onClick={() => setConfirmDiscard(true)} className="press flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] text-ink-3 shadow-[inset_0_0_0_1px_var(--color-hair-2)] hover:text-bad lg:hidden" aria-label="Discard draft">
                 <Icon name="trash" size={21} />
               </button>
-              <Button variant="primary" size="lg" block onClick={onSubmit} loading={submitting} data-testid="submit-form" iconRight="arrow">
+              <Button variant="primary" size="lg" className="min-w-0 flex-1" onClick={onSubmit} loading={submitting} data-testid="submit-form" iconRight="arrow">
                 {isRevision ? "Save revision" : check.valid ? "Submit" : `Submit · ${prog.done}/${prog.total}`}
               </Button>
             </div>
