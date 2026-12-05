@@ -8,12 +8,24 @@ import { SignatureSlots } from "@/components/form/signatures";
 import { Icon } from "@/components/icons";
 import { Screen } from "@/components/shell";
 import { Button, Empty, Sheet, Spinner, cx, fmtTime } from "@/components/ui";
-import { submitDraft } from "@/lib/app/drafts";
+import { filedOn, submitDraft } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import { getPosition, getWeather } from "@/lib/conditions";
 import type { Draft, Submission } from "@/lib/data/types";
 import { blobs, draftOwner, drafts } from "@/lib/device/db";
-import { diffValues, invalidateSignatures, isVisible, progress, pruneHidden, sectionProgress, slotsVoidedBy, validate } from "@/lib/forms/engine";
+import {
+  diffValues,
+  dropRemovedCrew,
+  invalidateSignatures,
+  isVisible,
+  progress,
+  pruneHidden,
+  sectionProgress,
+  slotsVoidedBy,
+  syncActionRows,
+  validate,
+  voidRemovedCrew,
+} from "@/lib/forms/engine";
 import { findTemplate } from "@/lib/forms/templates";
 import type { Field } from "@/lib/forms/schema";
 import { addAttachment } from "@/lib/media";
@@ -70,6 +82,7 @@ function Editor({ initial }: { initial: Draft }) {
   const [reason, setReason] = useState("");
   const [errorStep, setErrorStep] = useState(0);
   const [original, setOriginal] = useState<Submission | null>(null);
+  const [alreadyFiled, setAlreadyFiled] = useState<Submission | null>(null);
   const dirty = useRef(false);
 
   const project = dir?.projects.find((p) => p.id === draft.projectId) ?? null;
@@ -118,7 +131,17 @@ function Editor({ initial }: { initial: Draft }) {
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
-  const setValue = useCallback((fieldId: string, v: unknown) => setDraft((d) => ({ ...d, values: { ...d.values, [fieldId]: v } })), []);
+  // Every change keeps the derived parts in step: a corrective action per item at risk, and (on a new form)
+  // no crew signatures from people who were unticked after signing.
+  const setValue = useCallback(
+    (fieldId: string, v: unknown) =>
+      setDraft((d) => {
+        const values = syncActionRows(template, { ...d.values, [fieldId]: v });
+        const signatures = d.revisionOf ? d.signatures : dropRemovedCrew(template, values, d.signatures);
+        return { ...d, values, signatures };
+      }),
+    [template],
+  );
 
   const env: FieldEnv = useMemo(
     () => ({
@@ -183,10 +206,12 @@ function Editor({ initial }: { initial: Draft }) {
   );
 
   // On a revision, show signatures as they will be after the change: voided ones need collecting again.
-  const shownSignatures = useMemo(
-    () => (original ? invalidateSignatures(template, changes, draft.signatures, me?.id ?? "", new Date().toISOString()).signatures : draft.signatures),
-    [original, template, changes, draft.signatures, me],
-  );
+  const shownSignatures = useMemo(() => {
+    if (!original) return draft.signatures;
+    const at = new Date().toISOString();
+    const afterChanges = invalidateSignatures(template, changes, draft.signatures, me?.id ?? "", at).signatures;
+    return voidRemovedCrew(template, draft.values, afterChanges, me?.id ?? "", at).signatures;
+  }, [original, template, changes, draft.signatures, draft.values, me]);
   const check = useMemo(() => {
     const r = validate(template, draft.values, shownSignatures, { submitterId: draft.context.employee.id });
     // A revision can be saved before everyone re-signs; the record then shows as needing signatures.
@@ -208,7 +233,8 @@ function Editor({ initial }: { initial: Draft }) {
     const el = document.getElementById(id);
     if (!el) return;
     el.scrollIntoView({ behavior: "smooth", block: "center" });
-    setTimeout(() => el.querySelector<HTMLElement>("input, textarea, select, button")?.focus({ preventScroll: true }), 350);
+    // Focus the control that takes the answer (so the keyboard opens), not a stepper button next to it.
+    setTimeout(() => (el.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select") ?? el.querySelector<HTMLElement>("button, [tabindex]"))?.focus({ preventScroll: true }), 350);
   }
 
   async function onSubmit() {
@@ -222,6 +248,11 @@ function Editor({ initial }: { initial: Draft }) {
     }
     setShowErrors(true);
     if (isRevision) return setReviewOpen(true);
+    if (template.onePerProjectDay) {
+      const date = template.dateField && typeof draft.values[template.dateField] === "string" ? (draft.values[template.dateField] as string) : draft.startedAt.slice(0, 10);
+      const filed = await filedOn(adapter, template.id, draft.projectId, date);
+      if (filed) return setAlreadyFiled(filed);
+    }
     await send();
   }
 
@@ -328,6 +359,7 @@ function Editor({ initial }: { initial: Draft }) {
               values={draft.values}
               signatures={shownSignatures}
               me={me}
+              submitter={{ id: draft.context.employee.id, name: draft.context.employee.name }}
               employees={dir.employees}
               supervisors={supervisors}
               errors={showErrors ? check.signatureErrors : undefined}
@@ -396,6 +428,28 @@ function Editor({ initial }: { initial: Draft }) {
         <p className="text-[15.5px] leading-relaxed text-ink-2">
           {isRevision ? "The record stays as it is. Your edits on this phone are removed." : "Everything entered on this phone, including photos and signatures, is removed. This can’t be undone."}
         </p>
+      </Sheet>
+
+      <Sheet
+        open={!!alreadyFiled}
+        onClose={() => setAlreadyFiled(null)}
+        title={`${template.name} already filed`}
+        footer={
+          <div className="flex gap-2">
+            <Button block size="lg" onClick={() => (setAlreadyFiled(null), jumpTo(template.dateField ?? "sec-signatures"))}>
+              Change the date
+            </Button>
+            <Button block size="lg" variant="primary" onClick={() => alreadyFiled && router.push(`/forms/view/?id=${alreadyFiled.id}&filed=1`)} data-testid="open-filed">
+              Open it
+            </Button>
+          </div>
+        }
+      >
+        {alreadyFiled && (
+          <p className="text-[15.5px] leading-relaxed text-ink-2">
+            {alreadyFiled.submittedByName} filed the {template.name} for {alreadyFiled.context.project.number} on {new Date(`${alreadyFiled.formDate}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}. There’s one per project per day, so crew hours aren’t counted twice. Open it and revise it to add what’s missing. Your draft stays on this phone.
+          </p>
+        )}
       </Sheet>
 
       <Sheet

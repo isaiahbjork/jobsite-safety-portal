@@ -14,7 +14,7 @@ import { startRevision } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import type { SignaturePayload } from "@/lib/data/adapter";
 import type { Signature, Submission, SubmissionVersion } from "@/lib/data/types";
-import { slotsNeedingSignature } from "@/lib/forms/engine";
+import { slotRequired, slotShown, slotsNeedingSignature } from "@/lib/forms/engine";
 import { findTemplate } from "@/lib/forms/templates";
 import { uuid } from "@/lib/sync/engine";
 
@@ -27,7 +27,9 @@ export default function ViewPage() {
 }
 
 function View() {
-  const id = useSearchParams().get("id");
+  const params = useSearchParams();
+  const id = params.get("id");
+  const filed = params.get("filed") === "1";
   const { adapter, syncTick } = useApp();
   const [s, setS] = useState<Submission | null | undefined>(undefined);
   const [versions, setVersions] = useState<SubmissionVersion[]>([]);
@@ -54,10 +56,10 @@ function View() {
         </Empty>
       </Screen>
     );
-  return <RecordView key={`${s.id}-${s.version}`} s={s} versions={versions} />;
+  return <RecordView key={`${s.id}-${s.version}`} s={s} versions={versions} filed={filed} />;
 }
 
-function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersion[] }) {
+function RecordView({ s, versions, filed }: { s: Submission; versions: SubmissionVersion[]; filed?: boolean }) {
   const { me, dir, engine, sync, toast, employeeName, topicTitle } = useApp();
   const router = useRouter();
   const template = findTemplate(s.templateId)!;
@@ -71,7 +73,11 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
 
   if (!me || !dir) return null;
   const project = dir.projects.find((p) => p.id === s.projectId);
-  const needs = slotsNeedingSignature(template, [...s.signatures, ...newSigs]);
+  const needs = slotsNeedingSignature(template, [...s.signatures, ...newSigs], s.values);
+  // The submitter's own slot waits for them; anyone else can collect the rest by passing the phone.
+  const theirs = (slot: { who: string }) => slot.who === "submitter" && s.submittedBy !== me.id;
+  const collectable = needs.filter((n) => !theirs(n));
+  const waiting = needs.filter(theirs);
   const pendingHere = sync.items.filter((i) => i.status !== "synced" && ((i.payload as { submissionId?: string }).submissionId === s.id || i.refId === s.id));
   const canRevise = canReviseRecords(me) || s.submittedBy === me.id;
   const viewing = shown && shown.version !== s.version ? shown : null;
@@ -117,6 +123,15 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
             </div>
           </header>
 
+          {filed && !viewing && (
+            <div className="mb-6 flex items-start gap-3 rounded-[14px] bg-sky-wash px-4 py-3.5 text-[15px] leading-snug text-[#1d3c8f]" role="status" data-testid="already-filed">
+              <Icon name="check" size={20} className="mt-0.5 shrink-0" />
+              <span>
+                Today’s {template.name} for {s.context.project.number} is already filed. There’s one per project per day.{canRevise ? " Revise it to add or correct anything." : ""}
+              </span>
+            </div>
+          )}
+
           {viewing && (
             <div className="mb-6 flex items-center gap-3 rounded-[14px] bg-sky-wash px-4 py-3 text-[15px] text-[#1d3c8f]" role="status">
               <Icon name="history" size={20} />
@@ -147,19 +162,20 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
               Signatures
             </h2>
             <ul className="divide-y divide-hair border-y border-hair">
-              {template.signatures.map((slot) => {
+              {template.signatures.filter((slot) => slotShown(template, slot, values, signatures)).map((slot) => {
                 const list = signatures.filter((x) => x.slot === slot.id);
+                const required = slotRequired(template, slot, values);
                 return (
                   <li key={slot.id} className="py-3.5">
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="text-[15px] font-semibold">{slot.label}</span>
-                      {list.length === 0 && <span className={cx("text-[13.5px]", slot.required ? "font-semibold text-bad" : "text-ink-4")}>{slot.required ? "Required, not signed" : "Not signed"}</span>}
+                      {list.length === 0 && <span className={cx("text-[13.5px]", required ? "font-semibold text-bad" : "text-ink-4")}>{required ? "Required, not signed" : "Not signed"}</span>}
                     </div>
                     {list.length > 0 && (
                       <ul className="mt-2 space-y-2">
                         {list.map((sig) => (
-                          <li key={sig.id} className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
-                            <div className="w-[140px] shrink-0 overflow-hidden">
+                          <li key={sig.id} className="flex items-center gap-3 sm:gap-4">
+                            <div className="w-[112px] shrink-0 overflow-hidden sm:w-[140px]">
                               <SignatureImage sig={sig} />
                             </div>
                             <div className="min-w-0">
@@ -190,10 +206,17 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
                   <div id="collect" className="text-[16px] font-semibold text-accent-ink">
                     {needs.length} signature{needs.length === 1 ? "" : "s"} needed
                   </div>
-                  <p className="mt-1 text-[15px] text-ink-2">{needs.map((n) => n.label).join(", ")}. Hand the phone to each signer.</p>
-                  <Button variant="primary" size="lg" icon="pen" className="mt-3" onClick={() => setCollecting(true)} data-testid="collect-signatures">
-                    Collect signatures
-                  </Button>
+                  {collectable.length > 0 && <p className="mt-1 text-[15px] text-ink-2">{collectable.map((n) => n.label).join(", ")}. Hand the phone to each signer.</p>}
+                  {waiting.length > 0 && (
+                    <p className="mt-1 text-[15px] text-ink-2" data-testid="waiting-on-submitter">
+                      {waiting.map((n) => n.label).join(", ")}: waiting on <b>{s.submittedByName}</b>, who signs from their own sign-in.
+                    </p>
+                  )}
+                  {collectable.length > 0 && (
+                    <Button variant="primary" size="lg" icon="pen" className="mt-3" onClick={() => setCollecting(true)} data-testid="collect-signatures">
+                      Collect signatures
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -205,9 +228,10 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
                     values={s.values}
                     signatures={[...s.signatures, ...newSigs]}
                     me={me}
+                    submitter={{ id: s.submittedBy, name: s.submittedByName }}
                     employees={dir.employees}
                     supervisors={supervisors}
-                    only={slotsNeedingSignature(template, s.signatures).map((x) => x.id)}
+                    only={slotsNeedingSignature(template, s.signatures, s.values).map((x) => x.id)}
                     onAdd={(sig) => setNewSigs((l) => [...l, sig])}
                     onRemove={(sid) => setNewSigs((l) => l.filter((x) => x.id !== sid))}
                     removable={(sig) => newSigs.some((x) => x.id === sig.id)}

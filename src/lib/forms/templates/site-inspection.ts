@@ -18,7 +18,7 @@ const check = (id: string, label: string, items: [string, string][], description
 
 export const siteInspection: FormTemplate = {
   id: "site-inspection",
-  version: 5,
+  version: 6,
   code: "SSI",
   name: "Site Safety Inspection",
   category: "inspection",
@@ -79,7 +79,7 @@ export const siteInspection: FormTemplate = {
     {
       id: "actions",
       title: "Corrective actions",
-      description: "One line per item found at risk.",
+      description: "Every item marked at risk gets an action here. Say who owns it and when it’s due.",
       fields: [
         { id: "score", type: "computed", label: "Items safe", op: "percent", of: ["__checklist_pass", "__checklist_answered"], unit: "%" },
         {
@@ -87,10 +87,11 @@ export const siteInspection: FormTemplate = {
           type: "table",
           label: "Corrective actions",
           addLabel: "Add corrective action",
+          actionsForFailed: { issueColumn: "issue" },
           columns: [
             { id: "issue", label: "Issue", type: "text", required: true },
-            { id: "owner", label: "Assigned to", type: "text" },
-            { id: "due", label: "Due", type: "text" },
+            { id: "owner", label: "Assigned to", type: "person", required: true },
+            { id: "due", label: "Due", type: "date", required: true },
             {
               id: "status",
               label: "Status",

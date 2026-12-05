@@ -135,6 +135,8 @@ export interface Signature {
   height: number;
   /** PNG data URL, rendered from the strokes on the signing device. */
   image?: string;
+  /** "typed": the signer typed their name and ticked the attestation instead of drawing (keyboard and screen-reader users). */
+  method?: "drawn" | "typed";
   valid: boolean;
   invalidatedAt?: string;
   invalidatedBy?: string;

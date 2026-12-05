@@ -1,6 +1,6 @@
 // Starting, saving and submitting drafts. Drafts live on the device until they sync.
 
-import { initialValues, pruneHidden } from "../forms/engine";
+import { dropRemovedCrew, initialValues, pruneHidden } from "../forms/engine";
 import { getTemplate } from "../forms/templates";
 import type { Draft, Employee, FormContext, FormValues, Project, Submission } from "../data/types";
 import type { DataAdapter, RevisionPayload, SubmissionPayload } from "../data/adapter";
@@ -60,12 +60,33 @@ export async function startDraft(templateId: string, project: Project, me: Emplo
   return draft;
 }
 
-/** Start a form, carrying forward subs/equipment etc. from the last one on the project when the backend has it. */
-export async function beginForm(adapter: DataAdapter | null, templateId: string, project: Project, me: Employee, employees: Employee[]) {
+/** A form of this type already filed for the project on that date (Daily Reports are one per project per day). */
+export async function filedOn(adapter: DataAdapter | null, templateId: string, projectId: string, date: string): Promise<Submission | null> {
+  if (!adapter) return null;
+  const rows = await adapter.listSubmissions({ projectIds: [projectId], templateIds: [templateId], from: date, to: date }).catch(() => []);
+  return rows[0] ?? null;
+}
+
+/**
+ * Start a form and return where to go. Carries forward subs, equipment etc. from the last one on the project.
+ * One-per-day forms (the Daily Report) resume today's open draft, or open today's filed report instead of a second one.
+ */
+export async function beginForm(adapter: DataAdapter | null, templateId: string, project: Project, me: Employee, employees: Employee[]): Promise<string> {
   const template = getTemplate(templateId);
+  if (template.onePerProjectDay) {
+    const today = localDate(new Date().toISOString());
+    const mine = await drafts.list(me.id);
+    const open = mine.find((d) => d.state === "editing" && !d.revisionOf && d.templateId === templateId && d.projectId === project.id);
+    if (open) return `/forms/fill/?d=${open.id}`;
+    const queued = mine.find((d) => d.state === "queued" && !d.revisionOf && d.templateId === templateId && d.projectId === project.id && (template.dateField ? d.values[template.dateField] === today : true));
+    if (queued) return "/forms/?tab=mine";
+    const filed = await filedOn(adapter, templateId, project.id, today);
+    if (filed) return `/forms/view/?id=${filed.id}&filed=1`;
+  }
   const carries = template.sections.some((s) => s.fields.some((f) => f.carryForward));
   const prior = carries && adapter ? ((await adapter.listSubmissions({ projectIds: [project.id], templateIds: [templateId] }).catch(() => []))[0] ?? null) : null;
-  return startDraft(templateId, project, me, employees, prior);
+  const d = await startDraft(templateId, project, me, employees, prior);
+  return `/forms/fill/?d=${d.id}`;
 }
 
 export async function startRevision(s: Submission, me: Employee): Promise<Draft> {
@@ -110,8 +131,9 @@ export async function submitDraft(draft: Draft, engine: SyncEngine, reason?: str
       signatures: draft.signatures,
       attachments: draft.attachments,
       reason: reason?.trim() || "Revised",
-      editedBy: draft.context.employee.id,
-      editedByName: draft.context.employee.name,
+      // The server records who revised it from the session; this is informational.
+      editedBy: draft.ownerId ?? draft.context.employee.id,
+      editedByName: draft.ownerId && draft.ownerId !== draft.context.employee.id ? "" : draft.context.employee.name,
       mediaIds,
     };
     return engine.enqueue({ kind: "revision", refId: draft.id, label, projectId: draft.projectId, payload, idempotencyKey: `rev-${draft.id}`, ownerId: draft.ownerId ?? draft.context.employee.id });
@@ -130,7 +152,8 @@ export async function submitDraft(draft: Draft, engine: SyncEngine, reason?: str
       formDate: (template.dateField && typeof values[template.dateField] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(values[template.dateField] as string) ? (values[template.dateField] as string) : localDate(draft.startedAt)),
       startedAt: draft.startedAt,
       values,
-      signatures: draft.signatures,
+      // Crew signatures from anyone unticked after signing don't go in the record.
+      signatures: dropRemovedCrew(template, values, draft.signatures),
       attachments: draft.attachments,
       context: draft.context,
     },

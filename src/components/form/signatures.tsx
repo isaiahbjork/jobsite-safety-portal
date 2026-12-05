@@ -4,12 +4,12 @@
 // signature attests to; the engine voids a signature when those sections change.
 
 import { useMemo, useState } from "react";
-import { eachField, validSignatures } from "@/lib/forms/engine";
+import { eachField, slotShown, validSignatures } from "@/lib/forms/engine";
 import type { FormTemplate, SignatureSlot } from "@/lib/forms/schema";
 import type { Employee, FormValues, Signature, Stroke } from "@/lib/data/types";
 import { uuid } from "@/lib/sync/engine";
 import { Icon } from "../icons";
-import { Button, Pill, Sheet, cx, fmtDateTime } from "../ui";
+import { Button, Checkbox, Pill, Sheet, cx, fmtDateTime } from "../ui";
 import { SignatureImage, SignaturePad, strokesToPng } from "./signature-pad";
 
 interface Signer {
@@ -36,6 +36,7 @@ export function SignatureSlots({
   values,
   signatures,
   me,
+  submitter,
   employees,
   supervisors,
   errors,
@@ -48,6 +49,8 @@ export function SignatureSlots({
   values: FormValues;
   signatures: Signature[];
   me: Employee;
+  /** Whose form this is. Only they sign "submitter" slots; anyone else sees who it's waiting on. */
+  submitter: { id: string; name: string };
   employees: Employee[];
   /** People who can sign supervisor slots on this project. */
   supervisors: string[];
@@ -62,7 +65,7 @@ export function SignatureSlots({
   const [signing, setSigning] = useState<{ slot: SignatureSlot; round: number } | null>(null);
   // The person filling the form signs their own slot, not the crew list.
   const crew = crewFromValues(template, values).filter((id) => id !== me.id);
-  const slots = template.signatures.filter((s) => !only || only.includes(s.id));
+  const slots = template.signatures.filter((s) => (!only || only.includes(s.id)) && slotShown(template, s, values, signatures));
 
   return (
     <div className="space-y-8">
@@ -71,7 +74,9 @@ export function SignatureSlots({
         const voided = signatures.filter((s) => s.slot === slot.id && !s.valid);
         const many = slot.multiple || slot.who === "crew";
         const crewLeft = slot.who === "crew" ? crew.filter((id) => !valid.some((s) => s.signerId === id)) : [];
-        const canAdd = many ? true : valid.length === 0;
+        const crewSigned = crew.length - crewLeft.length;
+        const elsewhere = slot.who === "submitter" && submitter.id !== me.id;
+        const canAdd = !elsewhere && (many ? true : valid.length === 0);
         const error = errors?.[slot.id];
         return (
           <section key={slot.id} id={`sig-${slot.id}`} aria-labelledby={`sig-h-${slot.id}`}>
@@ -81,7 +86,7 @@ export function SignatureSlots({
                 {slot.required && <span className="ml-1 text-accent-ink">*</span>}
               </h3>
               <span className="text-[13.5px] text-ink-3">
-                {many && slot.who === "crew" && crew.length ? `${valid.length} of ${crew.length} signed` : WHO_HINT[slot.who]}
+                {many && slot.who === "crew" && crew.length ? `${crewSigned} of ${crew.length} signed` : elsewhere ? submitter.name : WHO_HINT[slot.who]}
               </span>
             </div>
             <p className="mt-1 text-[14.5px] leading-snug text-ink-3">“{slot.attestation}”</p>
@@ -89,8 +94,8 @@ export function SignatureSlots({
             {(valid.length > 0 || voided.length > 0) && (
               <ul className="mt-3 divide-y divide-hair border-y border-hair">
                 {[...valid, ...voided].map((s) => (
-                  <li key={s.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:gap-4" data-testid="signature-row">
-                    <div className="w-[150px] shrink-0 overflow-hidden">
+                  <li key={s.id} className="flex items-center gap-3 py-3 sm:gap-4" data-testid="signature-row">
+                    <div className="w-[112px] shrink-0 overflow-hidden sm:w-[150px]">
                       <SignatureImage sig={s} />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -114,6 +119,14 @@ export function SignatureSlots({
               </ul>
             )}
 
+            {elsewhere && valid.length === 0 && (
+              <p className="mt-3 flex gap-2.5 rounded-[12px] bg-ink/[0.04] px-3.5 py-3 text-[14.5px] leading-snug text-ink-2" data-testid="waiting-on-submitter">
+                <Icon name="pen" size={18} className="mt-0.5 shrink-0 text-ink-3" />
+                <span>
+                  Waiting on <b>{submitter.name}</b>. Only {submitter.name.split(" ")[0]} can sign this, from their own sign-in. Until then the record shows as needing signatures.
+                </span>
+              </p>
+            )}
             {canAdd && (
               <Button
                 type="button"
@@ -189,9 +202,11 @@ function SignSheet({
   const [visitor, setVisitor] = useState("");
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [open, setOpen] = useState(true);
+  const [typed, setTyped] = useState(false);
+  const [agreed, setAgreed] = useState(false);
 
   const who = signer ?? (visitor.trim() ? { id: null, name: visitor.trim(), role: "Visitor / subcontractor" } : null);
-  const ready = who && strokes.length > 0 && strokes.reduce((n, s) => n + s.points.length, 0) > 6;
+  const ready = who && (typed ? agreed : strokes.length > 0 && strokes.reduce((n, s) => n + s.points.length, 0) > 6);
 
   return (
     <Sheet
@@ -218,10 +233,11 @@ function SignSheet({
               signerName: who.name,
               signerRole: who.role,
               signedAt: new Date().toISOString(),
-              strokes,
+              strokes: typed ? [] : strokes,
               width: 600,
               height: 400,
-              image: strokesToPng(strokes),
+              image: typed ? undefined : strokesToPng(strokes),
+              method: typed ? "typed" : "drawn",
               valid: true,
             });
           }}
@@ -230,8 +246,9 @@ function SignSheet({
         </Button>
       }
     >
-      {(
-        <div className="space-y-5">
+      {/* Phones held sideways: who and what on the left, the pad on the right, so the pad is never below the fold. */}
+      <div className="landscape:max-lg:grid landscape:max-lg:grid-cols-[minmax(0,1fr)_auto] landscape:max-lg:items-start landscape:max-lg:gap-x-6">
+        <div className="space-y-5 landscape:max-lg:space-y-3">
           {slot.who !== "submitter" && (
             <div>
               <div className="label-mono mb-2">Who is signing</div>
@@ -290,10 +307,33 @@ function SignSheet({
               <span className="block text-[14px] font-normal tracking-normal text-ink-3">Hand the phone to {signer.name.split(" ")[0]} to sign.</span>
             </p>
           )}
-          <SignaturePad onChange={setStrokes} label={`Signature pad for ${slot.label}`} />
-          <p className="text-[13px] leading-snug text-ink-4">The time is set by the app when you sign and can’t be changed. If the signed information is edited later, this signature is voided and has to be collected again.</p>
         </div>
-      )}
+        <div className="mt-5 space-y-5 landscape:max-lg:mt-0 landscape:max-lg:w-[calc((100dvh-180px)*1.5)] landscape:max-lg:space-y-2">
+          {typed ? (
+            <div className="rounded-[14px] bg-surface px-4 py-4 shadow-[inset_0_0_0_1px_var(--color-hair-2)]">
+              <div className="min-h-[56px] border-b border-hair-2 pb-1">{who ? <SignatureImage sig={{ signerName: who.name, valid: true }} /> : <span className="text-[15px] leading-[56px] text-ink-4">Choose who is signing</span>}</div>
+              <Checkbox checked={agreed} onChange={() => setAgreed(!agreed)}>
+                <span className="py-1 text-[15px] leading-snug">{who ? `I am ${who.name}. Typing my name here is my signature.` : "Typing my name here is my signature."}</span>
+              </Checkbox>
+            </div>
+          ) : (
+            <SignaturePad onChange={setStrokes} label={`Signature pad for ${slot.label}`} />
+          )}
+          <button
+            type="button"
+            className="press -mt-2 inline-flex h-11 items-center gap-1.5 rounded-full px-1 text-[14px] font-semibold text-ink-3 underline decoration-hair-2 underline-offset-4 hover:text-ink"
+            onClick={() => {
+              setTyped(!typed);
+              setAgreed(false);
+              setStrokes([]);
+            }}
+            data-testid="toggle-typed"
+          >
+            {typed ? "Draw a signature instead" : "Type your name instead"}
+          </button>
+          <p className="text-[13px] leading-snug text-ink-4 landscape:max-lg:hidden">The time is set by the app when you sign and can’t be changed. If the signed information is edited later, this signature is voided and has to be collected again.</p>
+        </div>
+      </div>
     </Sheet>
   );
 }

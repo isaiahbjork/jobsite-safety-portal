@@ -4,7 +4,7 @@
 // footer with the version and page numbers.
 
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage } from "pdf-lib";
-import { checklistLabels, formatValue, isEmpty, isVisible, type Lookups } from "../forms/engine";
+import { cellText, checklistLabels, formatValue, isEmpty, isVisible, type Lookups } from "../forms/engine";
 import type { ChecklistAnswer, FormTemplate, TableRow } from "../forms/schema";
 import type { Attachment, Signature, Submission, SubmissionVersion } from "../data/types";
 
@@ -245,7 +245,7 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
         for (const r of rows) {
           const cells = cols.map((c, i) => {
             const raw = String(r[c.id] ?? "").trim();
-            const shown = c.type === "select" ? (c.options?.find((o) => o.value === raw)?.label ?? raw) : raw;
+            const shown = cellText(c, raw, opts.lookups);
             return wrap(shown || "-", f.reg, 9, widths[i] - 8);
           });
           const h = Math.max(...cells.map((l) => l.length)) * 12 + 6;

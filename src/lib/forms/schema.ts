@@ -35,6 +35,8 @@ export interface NumberField extends FieldBase {
 }
 export interface DateTimeField extends FieldBase {
   type: "date" | "time" | "datetime";
+  /** Reject dates after today (a report date, when an incident happened). */
+  noFuture?: boolean;
 }
 export interface Option {
   value: string;
@@ -65,7 +67,8 @@ export interface ChecklistField extends FieldBase {
 export interface Column {
   id: string;
   label: string;
-  type: "text" | "number" | "select";
+  /** "person" picks from the employee list; "date" is a yyyy-mm-dd date. */
+  type: "text" | "number" | "select" | "date" | "person";
   options?: Option[];
   required?: boolean;
   unit?: string;
@@ -75,6 +78,9 @@ export interface TableField extends FieldBase {
   columns: Column[];
   addLabel: string;
   minRows?: number;
+  /** One row per checklist item answered "fail": rows are added for them, and each needs its own row to submit.
+   *  The row keeps the item's key ("field.item") in `_item` and its label in `issueColumn`. */
+  actionsForFailed?: { issueColumn: string };
 }
 export interface PersonnelField extends FieldBase {
   type: "personnel";
@@ -92,6 +98,8 @@ export interface TopicField extends FieldBase {
 export interface InfoField extends FieldBase {
   type: "info";
   tone?: "neutral" | "warning";
+  /** Buttons that start these forms on the same project (this draft stays saved). */
+  startForms?: string[];
 }
 export interface ComputedField extends FieldBase {
   type: "computed";
@@ -101,6 +109,9 @@ export interface ComputedField extends FieldBase {
   /** Flag the value when it crosses this threshold. */
   warnAbove?: number;
   warnLabel?: string;
+  /** Refuse to submit above this value. */
+  blockAbove?: number;
+  blockLabel?: string;
 }
 
 export type Field =
@@ -133,6 +144,8 @@ export interface SignatureSlot {
   who: "submitter" | "supervisor" | "crew" | "worker" | "any";
   multiple?: boolean;
   required?: boolean;
+  /** Required (and shown) only while this computed field is over its warnAbove threshold. */
+  requiredWhenWarn?: string;
   /** Sections the signature attests to. A change in any of them voids the signature. */
   covers: "all" | string[];
   attestation: string;
@@ -159,6 +172,8 @@ export interface FormTemplate {
   dateField?: string;
   /** Field ids used to build the one-line summary in lists and the records table. */
   summary?: string[];
+  /** One per project per form date (a Daily Report): starting another resumes or opens the one already there. */
+  onePerProjectDay?: boolean;
 }
 
 export const CATEGORY_LABEL: Record<FormCategory, string> = {

@@ -82,7 +82,7 @@ const BODY_PARTS = [
 
 export const incident: FormTemplate = {
   id: "incident",
-  version: 4,
+  version: 5,
   code: "IAR",
   name: "Incident / Accident Report",
   category: "incident",
@@ -96,7 +96,7 @@ export const incident: FormTemplate = {
       id: "what",
       title: "What happened",
       fields: [
-        { id: "occurred_at", type: "datetime", label: "When it happened", required: true },
+        { id: "occurred_at", type: "datetime", label: "When it happened", required: true, noFuture: true },
         { id: "location", type: "text", label: "Where on site", required: true },
         { id: "incident_type", type: "radio", label: "Type", required: true, options: [
           { value: "injury", label: "Injury" },
@@ -173,7 +173,7 @@ export const incident: FormTemplate = {
 
 export const nearMiss: FormTemplate = {
   id: "near-miss",
-  version: 3,
+  version: 4,
   code: "NMR",
   name: "Near Miss Report",
   category: "incident",
@@ -187,7 +187,7 @@ export const nearMiss: FormTemplate = {
       id: "what",
       title: "What happened",
       fields: [
-        { id: "occurred_at", type: "datetime", label: "When", required: true },
+        { id: "occurred_at", type: "datetime", label: "When", required: true, noFuture: true },
         { id: "location", type: "text", label: "Where on site", required: true },
         { id: "category", type: "radio", label: "What kind", required: true, options: [
           { value: "fall", label: "Fall / dropped object" },

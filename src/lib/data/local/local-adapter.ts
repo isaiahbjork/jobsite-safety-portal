@@ -2,7 +2,7 @@
 // Same interface and same rules as SupabaseAdapter; documented differences are in the README.
 
 import { DEFAULT_ROLE_TILES, canAccessProject, hasTile, type RoleTileMatrix } from "../../access";
-import { completionStatus, diffValues, invalidateSignatures, validate } from "../../forms/engine";
+import { completionStatus, diffValues, firstSignerError, invalidateSignatures, validate, voidRemovedCrew } from "../../forms/engine";
 import { findTemplate } from "../../forms/templates";
 import { NetworkError, RejectedError, type OutboxItem, type PushResult } from "../../sync/engine";
 import type { DataAdapter, Directory, MediaSource, ResetEmail, RevisionPayload, SignaturePayload, SubmissionPayload } from "../adapter";
@@ -14,7 +14,7 @@ import LIBRARY from "../library.json";
 import type { Division, Employee, LibraryDocument, Project, RecordQuery, Submission, SubmissionVersion, ToolboxTopic } from "../types";
 import { getMeta, serverDb, setMeta, SERVER_DB, resetServerDbHandle, type ServerDb } from "./server-db";
 
-export const SEED_VERSION = 8;
+export const SEED_VERSION = 9;
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export interface LocalAdapterOptions {
@@ -407,10 +407,19 @@ export class LocalAdapter implements DataAdapter {
     if (q.revised === "revised") rows = rows.filter((s) => s.version > 1);
     if (q.revised === "original") rows = rows.filter((s) => s.version === 1);
     if (q.text?.trim()) {
+      // Matches what Supabase's search_text holds: project, person, form, id, everything written on the form,
+      // the names of the crew ticked on it and of everyone who signed.
       const needle = q.text.trim().toLowerCase();
-      rows = rows.filter((s) =>
-        [s.context.project.name, s.context.project.number, s.submittedByName, findTemplate(s.templateId)?.name ?? "", s.id].some((x) => x.toLowerCase().includes(needle)),
-      );
+      const names = new Map((await db.getAll("employees")).map((e) => [e.id, `${e.firstName} ${e.lastName}`]));
+      const idPattern = /"([a-z][\w-]+)"/g;
+      rows = rows.filter((s) => {
+        const values = JSON.stringify(s.values);
+        const crew = [...values.matchAll(idPattern)].map((m) => names.get(m[1])).filter(Boolean).join(" ");
+        const hay = [s.context.project.name, s.context.project.number, s.submittedByName, findTemplate(s.templateId)?.name ?? "", s.id, values, crew, s.signatures.map((g) => g.signerName).join(" ")]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(needle);
+      });
     }
     return rows.sort((a, b) => b.submittedAt.localeCompare(a.submittedAt));
   }
@@ -475,6 +484,12 @@ export class LocalAdapter implements DataAdapter {
     if (!canAccessProject(me, project, managed)) throw new RejectedError("You’re not assigned to this project");
     const check = validate(template, submission.values, submission.signatures, { submitterId: submission.submittedBy });
     if (!check.valid) throw new RejectedError("Form is incomplete");
+    const signerErr = firstSignerError(template, submission.signatures, { submittedBy: me.id, actorId: me.id, values: submission.values });
+    if (signerErr) throw new RejectedError(signerErr);
+    if (template.onePerProjectDay) {
+      const same = (await db.getAll("submissions")).find((x) => x.templateId === template.id && x.projectId === submission.projectId && x.formDate === submission.formDate);
+      if (same) throw new RejectedError(`${same.submittedByName} already filed the ${template.name} for ${project.number} on ${submission.formDate}. Revise that one instead.`);
+    }
 
     await this.upload(item.payload.mediaIds, media);
     const now = new Date().toISOString();
@@ -482,7 +497,7 @@ export class LocalAdapter implements DataAdapter {
       ...submission,
       idempotencyKey: item.idempotencyKey,
       submittedAt: now,
-      status: completionStatus(template, submission.signatures),
+      status: completionStatus(template, submission.signatures, submission.values),
       version: 1,
       revisedAt: null,
       revisedBy: null,
@@ -529,9 +544,15 @@ export class LocalAdapter implements DataAdapter {
       topicTitle: (id) => topics.get(id) ?? id,
     });
     const now = new Date().toISOString();
-    const { signatures: afterVoid, voided } = invalidateSignatures(template, changes, current.signatures, me.id, now);
+    const changed = invalidateSignatures(template, changes, current.signatures, me.id, now);
+    // Crew who were unticked lose their sign-in, even when the attendee list sits outside what they attested to.
+    const removed = voidRemovedCrew(template, p.values, changed.signatures, me.id, now);
+    const afterVoid = removed.signatures;
+    const voided = [...changed.voided, ...removed.voided];
     const known = new Set(afterVoid.map((s) => s.id));
     const added = p.signatures.filter((s) => !known.has(s.id) && s.valid);
+    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: p.values });
+    if (signerErr) throw new RejectedError(signerErr);
     const signatures = [...afterVoid, ...added];
     const version = current.version + 1;
     const next: Submission = {
@@ -539,7 +560,7 @@ export class LocalAdapter implements DataAdapter {
       values: p.values,
       attachments: p.attachments,
       signatures,
-      status: completionStatus(template, signatures),
+      status: completionStatus(template, signatures, p.values),
       version,
       revisedAt: now,
       revisedBy: me.id,
@@ -578,10 +599,12 @@ export class LocalAdapter implements DataAdapter {
     const template = findTemplate(current.templateId)!;
     const known = new Set(current.signatures.map((s) => s.id));
     const added = p.signatures.filter((s) => !known.has(s.id));
+    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: current.values });
+    if (signerErr) throw new RejectedError(signerErr);
     const signatures = [...current.signatures, ...added];
     const now = new Date().toISOString();
     const version = current.version + 1;
-    const next: Submission = { ...current, signatures, status: completionStatus(template, signatures), version };
+    const next: Submission = { ...current, signatures, status: completionStatus(template, signatures, current.values), version };
     await this.ensureV1(current);
     const tx = db.transaction(["submissions", "versions", "receipts"], "readwrite");
     await tx.objectStore("submissions").put(next);

@@ -5,6 +5,11 @@ import {
   completionStatus,
   computeValue,
   diffValues,
+  dropRemovedCrew,
+  signerError,
+  syncActionRows,
+  validateField,
+  voidRemovedCrew,
   initialValues,
   invalidateSignatures,
   isVisible,
@@ -263,3 +268,73 @@ describe("field rules added after review", () => {
   });
 });
 
+
+describe("signature integrity and safety rules", () => {
+  const sigFor = (slot: string, signerId: string | null, name = signerId ?? "Visitor") => ({
+    id: `s-${slot}-${signerId}`, slot, signerId, signerName: name, signerRole: "", signedAt: "2026-12-04T15:00:00Z", strokes: [], width: 600, height: 200, valid: true,
+  });
+
+  it("only the person who filed the form signs its submitter slot", () => {
+    const tt = getTemplate("toolbox-talk");
+    const values = { topic: "t1", attendees: ["dana", "a"] };
+    // An admin revising Dana's talk can't sign Dana's slot, as Dana or as themselves.
+    expect(signerError(tt, sigFor("presenter", "admin"), { submittedBy: "dana", actorId: "admin", values })).toMatch(/Only the person who filed/);
+    expect(signerError(tt, sigFor("presenter", "dana"), { submittedBy: "dana", actorId: "admin", values })).toMatch(/Only the person who filed/);
+    expect(signerError(tt, sigFor("presenter", "dana"), { submittedBy: "dana", actorId: "dana", values })).toBeNull();
+  });
+
+  it("crew slots take attendees or named visitors, nobody else", () => {
+    const tt = getTemplate("toolbox-talk");
+    const ctx = { submittedBy: "me", actorId: "me", values: { topic: "t1", attendees: ["me", "a"] } };
+    expect(signerError(tt, sigFor("crew", "a"), ctx)).toBeNull();
+    expect(signerError(tt, sigFor("crew", null, "Visiting inspector"), ctx)).toBeNull();
+    expect(signerError(tt, sigFor("crew", "b", "Ben Ochoa"), ctx)).toMatch(/Ben Ochoa isn’t on the attendee list/);
+  });
+
+  it("unticking an attendee drops their sign-in from a draft and voids it on a record", () => {
+    const tt = getTemplate("toolbox-talk");
+    const sigs = [sigFor("presenter", "me"), sigFor("crew", "a"), sigFor("crew", "b"), sigFor("crew", null, "Visitor")];
+    const values = { topic: "t1", attendees: ["me", "a"] };
+    expect(dropRemovedCrew(tt, values, sigs).map((s) => s.signerId)).toEqual(["me", "a", null]);
+    const r = voidRemovedCrew(tt, values, sigs, "admin", "2026-12-05T10:00:00Z");
+    expect(r.voided.map((s) => s.signerId)).toEqual(["b"]);
+    expect(r.voided[0].invalidatedReason).toBe("Removed from the attendee list");
+    // 1 of 1 remaining attendee signed: valid. The count can never read "5 of 4".
+    expect(validate(tt, values, dropRemovedCrew(tt, values, sigs), { submitterId: "me" }).valid).toBe(true);
+  });
+
+  it("refuses a lift over chart capacity and asks for the PM above 75 %", () => {
+    const cl = getTemplate("crane-lift");
+    const base = { load_weight: 7000, rigging_weight: 500, chart_capacity: 12000 };
+    expect(validate(cl, base, []).fieldErrors.capacity_used).toBeUndefined();
+    expect(validate(cl, base, []).signatureErrors.pm).toBeUndefined();
+    const critical = { ...base, chart_capacity: 9000 }; // 83 %
+    expect(validate(cl, critical, []).signatureErrors.pm).toMatch(/PM sign-off/);
+    expect(completionStatus(cl, [sigFor("supervisor", "s"), sigFor("operator", null), sigFor("rigger", null)], critical)).toBe("needs_signatures");
+    expect(completionStatus(cl, [sigFor("supervisor", "s"), sigFor("operator", null), sigFor("rigger", null), sigFor("pm", "p")], critical)).toBe("complete");
+    const over = { ...base, chart_capacity: 7000 }; // 107 %
+    expect(validate(cl, over, []).fieldErrors.capacity_used).toMatch(/Over the crane’s chart capacity/);
+  });
+
+  it("gives every item at risk its own corrective action with an owner and a due date", () => {
+    const ssi = getTemplate("site-inspection");
+    let values: Record<string, unknown> = syncActionRows(ssi, { fall_items: { edges: { r: "fail", note: "Rail missing at grid C4" } } });
+    const rows = values.corrective as { _item: string; issue: string; status: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ _item: "fall_items.edges", status: "open" });
+    expect(rows[0].issue).toMatch(/Rail missing at grid C4/);
+    expect(validate(ssi, values, []).fieldErrors.corrective).toMatch(/Fill in assigned to on every row/);
+    // Deleting the row leaves the item uncovered.
+    expect(validate(ssi, { ...values, corrective: [] }, []).fieldErrors.corrective).toMatch(/1 item at risk has no corrective action/);
+    // Back to safe: the untouched auto row goes away.
+    values = syncActionRows(ssi, { ...values, fall_items: { edges: { r: "pass" } } });
+    expect(values.corrective).toEqual([]);
+  });
+
+  it("rejects a report date in the future", () => {
+    const dr = getTemplate("daily-report");
+    const f = dr.sections.flatMap((s) => s.fields).find((x) => x.id === "report_date")!;
+    expect(validateField(f, "2999-01-01")).toBe("Can’t be in the future");
+    expect(validateField(f, "2020-01-01")).toBeNull();
+  });
+});

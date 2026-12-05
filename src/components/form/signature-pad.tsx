@@ -87,14 +87,16 @@ export function SignaturePad({ onChange, label }: { onChange: (strokes: Stroke[]
   }
 
   return (
-    <div>
-      <div className="relative">
+    <div className="relative">
+      {/* The canvas and its overlays share one box, so "Sign here" and the line stay on the pad at any width.
+          In a short landscape viewport the pad is sized by height and stays clear of the sheet's footer. */}
+      <div className="relative mx-auto w-full max-w-[calc(52dvh*1.5)] landscape:max-lg:max-w-none">
         <canvas
           ref={canvas}
           aria-label={label}
           role="img"
           data-testid="signature-pad"
-          className="mx-auto block aspect-[3/2] w-full max-w-[calc(52dvh*1.5)] touch-none rounded-[14px] bg-surface shadow-[inset_0_0_0_1px_var(--color-hair-2)]"
+          className="block aspect-[3/2] w-full touch-none rounded-[14px] bg-surface shadow-[inset_0_0_0_1px_var(--color-hair-2)]"
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             drawing.current = { points: [point(e)] };
@@ -118,13 +120,13 @@ export function SignaturePad({ onChange, label }: { onChange: (strokes: Stroke[]
           }}
           onPointerCancel={() => (drawing.current = null)}
         />
-        <div className="pointer-events-none absolute right-6 bottom-[22%] left-6 mx-auto flex max-w-[calc(52dvh*1.5-48px)] items-end gap-2">
+        <div className="pointer-events-none absolute right-6 bottom-[22%] left-6 flex items-end gap-2">
           <span className="text-[20px] leading-none text-ink-4">×</span>
           <span className="mb-[3px] h-px flex-1 bg-hair-2" />
         </div>
         {empty && <span className="pointer-events-none absolute top-4 left-5 text-[14px] text-ink-4">Sign here</span>}
       </div>
-      <div className="mt-2 flex justify-end">
+      <div className="mt-2 flex justify-end landscape:max-lg:absolute landscape:max-lg:top-1 landscape:max-lg:right-1 landscape:max-lg:mt-0">
         <button
           type="button"
           className={cx("press inline-flex h-10 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-ink-3 hover:bg-ink/[0.05] hover:text-ink", empty && "invisible")}

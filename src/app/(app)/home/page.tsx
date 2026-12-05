@@ -18,9 +18,10 @@ import { beginForm } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import { getWeather } from "@/lib/conditions";
 import { drafts as draftStore } from "@/lib/device/db";
-import { progress, summarize } from "@/lib/forms/engine";
+import { progress, slotsNeedingSignature, summarize } from "@/lib/forms/engine";
 import { TEMPLATES, findTemplate } from "@/lib/forms/templates";
 import type { Draft, Employee, Submission, Tile, WeatherReading } from "@/lib/data/types";
+import type { TableRow } from "@/lib/forms/schema";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -51,6 +52,7 @@ export default function HomePage() {
   const [recent, setRecent] = useState<Submission[] | null>(null);
   const [today, setToday] = useState<Submission[] | null>(null);
   const [week, setWeek] = useState<Submission[]>([]);
+  const [inspections, setInspections] = useState<Submission[]>([]);
   const [starting, setStarting] = useState<string | null>(null);
 
   const field = !!me && hasRole(me, "employee", "foreman", "superintendent") && tiles.includes("forms");
@@ -74,6 +76,8 @@ export default function HomePage() {
       setWeek(r);
       setToday(r.filter((s) => s.formDate === ymd(new Date())));
     });
+    // Corrective actions still open from the last month of inspections.
+    adapter.listSubmissions({ templateIds: ["site-inspection"], from: daysAgo(30) }).then(setInspections);
   }, [adapter, me, syncTick]);
 
   const lookups = useMemo(() => ({ employeeName, topicTitle }), [employeeName, topicTitle]);
@@ -82,8 +86,7 @@ export default function HomePage() {
   async function begin(templateId: string) {
     if (!project || !me || !dir) return setPickOpen(true);
     setStarting(templateId);
-    const d = await beginForm(adapter, templateId, project, me, dir.employees);
-    router.push(`/forms/fill/?d=${d.id}`);
+    router.push(await beginForm(adapter, templateId, project, me, dir.employees));
   }
 
   if (!me) return null;
@@ -153,8 +156,10 @@ export default function HomePage() {
           )}
         </div>
 
-        <aside className="mt-10 lg:mt-[92px]">
-          <section aria-labelledby="recent">
+        <aside className="mt-10 space-y-10 lg:mt-0 lg:pt-3">
+          <OpenActions inspections={inspections} meId={office ? null : me.id} />
+          {office && <Owed week={week} meId={me.id} />}
+          {!office && <section aria-labelledby="recent">
             <div className="flex items-baseline justify-between pb-1">
               <h2 id="recent" className="label-mono">
                 Your recent forms
@@ -195,8 +200,8 @@ export default function HomePage() {
                 })}
               </ul>
             )}
-          </section>
-          {sync.lastSyncedAt && <p className="mt-4 text-[13px] text-ink-3">Last sync {relTime(sync.lastSyncedAt)}</p>}
+          </section>}
+          {sync.lastSyncedAt && <p className="-mt-6 text-[13px] text-ink-3">Last sync {relTime(sync.lastSyncedAt)}</p>}
         </aside>
       </div>
       <ProjectPicker open={pickOpen} onClose={() => setPickOpen(false)} onPick={(p) => setProjectId(p.id)} value={project?.id} />
@@ -347,12 +352,13 @@ function FieldToday({
                   All forms
                 </Link>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              {/* A hairline 2×2 grid rather than four boxed buttons. */}
+              <div className="grid grid-cols-2 border-y border-hair [&>*]:border-hair [&>*:nth-child(n+3)]:border-t [&>*:nth-child(odd)]:border-r">
                 {quick.map((id) => {
                   const t = findTemplate(id)!;
                   const short: Record<string, string> = { "toolbox-talk": "Toolbox talk", "pre-task-plan": "Pre-task plan", jha: "JHA", "site-inspection": "Inspection" };
                   return (
-                    <Button key={id} size="lg" block icon={t.icon} aria-label={`Start ${t.name}`} loading={starting === id} onClick={() => begin(id)} className="h-16 justify-start px-4 text-[15.5px]" data-testid={`quick-${id}`}>
+                    <Button key={id} variant="ghost" size="lg" block icon={t.icon} aria-label={`Start ${t.name}`} loading={starting === id} onClick={() => begin(id)} className="h-16 justify-start rounded-none px-3 text-[15.5px]" data-testid={`quick-${id}`}>
                       <span className="truncate">{short[id] ?? t.name}</span>
                     </Button>
                   );
@@ -513,30 +519,86 @@ function OfficeToday({ today, week }: { today: Submission[] | null; week: Submis
         )}
       </section>
 
-      {owed.length > 0 && (
-        <section aria-labelledby="owed">
-          <h2 id="owed" className="label-mono flex items-center gap-2 pb-2">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" /> Waiting on signatures
-          </h2>
-          <ul className="divide-y divide-hair border-y border-hair">
-            {owed.slice(0, 5).map((s) => (
-              <li key={s.id}>
-                <Link href={`/forms/view/?id=${s.id}`} className="flex min-h-[56px] items-center gap-3 py-2.5">
+    </div>
+  );
+}
+
+/** Corrective actions from inspections that aren't closed yet. Office roles see every job they can see; field roles see their own. */
+function OpenActions({ inspections, meId }: { inspections: Submission[]; meId: string | null }) {
+  const { employeeName } = useApp();
+  const todayYmd = ymd(new Date());
+  const open = inspections
+    .flatMap((s) => (((s.values.corrective as TableRow[]) ?? []).filter((r) => r.status === "open" && (!meId || r.owner === meId)).map((r) => ({ s, r }))))
+    .sort((a, b) => String(a.r.due ?? "").localeCompare(String(b.r.due ?? "")));
+  if (meId && open.length === 0) return null;
+  return (
+    <section aria-labelledby="actions-h" data-testid="open-actions">
+      <h2 id="actions-h" className="label-mono flex items-center gap-2 pb-2">
+        {meId ? "Actions assigned to you" : "Open corrective actions"}
+        <span className="tnum text-ink-4">{open.length}</span>
+      </h2>
+      {open.length === 0 ? (
+        <p className="border-y border-hair py-4 text-[14.5px] text-ink-3">Nothing open from the last 30 days of inspections.</p>
+      ) : (
+        <ul className="divide-y divide-hair border-y border-hair">
+          {open.slice(0, 5).map(({ s, r }) => {
+            const late = r.due && r.due < todayYmd;
+            return (
+              <li key={`${s.id}-${r._id}`}>
+                <Link href={`/forms/view/?id=${s.id}`} className="flex min-h-[60px] items-center gap-3 py-2.5">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[15px] font-semibold">{findTemplate(s.templateId)?.name}</div>
+                    <div className="line-clamp-2 text-[15px] leading-snug font-semibold">{r.issue}</div>
                     <div className="tnum truncate text-[13px] text-ink-3">
-                      {s.context.project.number} · {fmtDate(s.formDate)}
-                      {s.revisedByName ? ` · revised by ${s.revisedByName}` : ""}
+                      {s.context.project.number} · {r.owner ? employeeName(r.owner) : "Unassigned"} ·{" "}
+                      <span className={cx(late && "font-semibold text-bad")}>{r.due ? `${late ? "overdue, " : "due "}${fmtDate(r.due)}` : "no due date"}</span>
                     </div>
                   </div>
-                  <Icon name="chev-r" size={18} className="text-ink-4" />
+                  <Icon name="chev-r" size={18} className="shrink-0 text-ink-4" />
                 </Link>
               </li>
-            ))}
-          </ul>
-        </section>
+            );
+          })}
+          {open.length > 5 && <li className="py-3 text-[14px] text-ink-3">and {open.length - 5} more</li>}
+        </ul>
       )}
-    </div>
+    </section>
+  );
+}
+
+/** Records from the last week still missing signatures, and whose. */
+function Owed({ week, meId }: { week: Submission[]; meId: string }) {
+  const owed = week.filter((s) => s.status === "needs_signatures");
+  return (
+    <section aria-labelledby="owed">
+      <h2 id="owed" className="label-mono flex items-center gap-2 pb-2">
+        Waiting on signatures <span className="tnum text-ink-4">{owed.length}</span>
+      </h2>
+      {owed.length === 0 ? (
+        <p className="border-y border-hair py-4 text-[14.5px] text-ink-3">Every record from the last 7 days is signed.</p>
+      ) : (
+        <ul className="divide-y divide-hair border-y border-hair">
+          {owed.slice(0, 5).map((s) => {
+            const t = findTemplate(s.templateId);
+            const slots = t ? slotsNeedingSignature(t, s.signatures, s.values) : [];
+            const who = slots.map((sl) => (sl.who === "submitter" ? (s.submittedBy === meId ? "you" : s.submittedByName) : sl.label.toLowerCase())).join(", ");
+            return (
+              <li key={s.id}>
+                <Link href={`/forms/view/?id=${s.id}`} className="flex min-h-[60px] items-center gap-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[15px] font-semibold">{t?.name}</div>
+                    <div className="tnum truncate text-[13px] text-ink-3">
+                      {s.context.project.number} · {fmtDate(s.formDate)} · needs {who}
+                    </div>
+                  </div>
+                  <Icon name="chev-r" size={18} className="shrink-0 text-ink-4" />
+                </Link>
+              </li>
+            );
+          })}
+          {owed.length > 5 && <li className="py-3 text-[14px] text-ink-3">and {owed.length - 5} more</li>}
+        </ul>
+      )}
+    </section>
   );
 }
 

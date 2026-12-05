@@ -149,7 +149,7 @@ export const preTaskPlan: FormTemplate = {
 
 export const craneLift: FormTemplate = {
   id: "crane-lift",
-  version: 3,
+  version: 4,
   code: "CLP",
   name: "Crane Lift / Pick Plan",
   category: "permit",
@@ -195,7 +195,9 @@ export const craneLift: FormTemplate = {
           of: ["total_weight", "chart_capacity"],
           unit: "%",
           warnAbove: 75,
-          warnLabel: "Critical lift: needs PM sign-off and a pre-lift meeting.",
+          warnLabel: "Critical lift: the PM signs off",
+          blockAbove: 100,
+          blockLabel: "Over the crane’s chart capacity at this radius. Re-plan the lift: a shorter radius, a bigger crane or a lighter pick.",
         },
       ],
     },
@@ -233,5 +235,6 @@ export const craneLift: FormTemplate = {
     { id: "supervisor", label: "Lift supervisor", who: "submitter", required: true, covers: "all", attestation: "This lift is planned within the crane’s rated capacity." },
     { id: "operator", label: "Crane operator", who: "worker", required: true, covers: ["load", "site"], attestation: "I reviewed the load chart and conditions." },
     { id: "rigger", label: "Rigger / signal person", who: "worker", required: true, covers: ["load", "site"], attestation: "I inspected the rigging for this load." },
+    { id: "pm", label: "PM sign-off (critical lift)", who: "supervisor", requiredWhenWarn: "capacity_used", covers: "all", attestation: "I reviewed this critical lift plan and the pre-lift meeting, and approve it." },
   ],
 };

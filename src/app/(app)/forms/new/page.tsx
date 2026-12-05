@@ -31,7 +31,7 @@ function NewForm() {
       return;
     }
     started.current = true;
-    beginForm(adapter, template.id, project, me, dir.employees).then((d) => router.replace(`/forms/fill/?d=${d.id}`));
+    beginForm(adapter, template.id, project, me, dir.employees).then((href) => router.replace(href));
   }, [t, me, dir, project, router]);
   return (
     <Screen title="New form">

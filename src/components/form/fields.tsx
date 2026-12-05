@@ -2,13 +2,15 @@
 
 // One renderer for every field type in the template schema. Screens never hand-build a form.
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { computeValue, computedWarning, checklistLabels, rowId } from "@/lib/forms/engine";
+import { computeValue, computedBlocked, computedWarning, checklistLabels, rowId } from "@/lib/forms/engine";
 import type { ChecklistAnswer, ChecklistField, Field, FormTemplate, TableField, TableRow } from "@/lib/forms/schema";
 import type { Attachment, Employee, FormValues, ToolboxTopic } from "@/lib/data/types";
 import { Icon } from "../icons";
 import { Button, Checkbox, Chips, FieldShell, Segmented, Sheet, Spinner, cx, fmtBytes } from "../ui";
 import { useMediaUrl } from "./media";
+import { findTemplate } from "@/lib/forms/templates";
 
 export interface FieldEnv {
   template: FormTemplate;
@@ -63,6 +65,15 @@ export function FieldInput({
           <div>
             <div className="font-semibold">{field.label}</div>
             {field.help && <div className="mt-0.5">{field.help}</div>}
+            {field.startForms && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {field.startForms.map((t) => (
+                  <Link key={t} href={`/forms/new/?t=${t}`} className="press inline-flex h-11 items-center gap-1.5 rounded-full bg-surface px-4 text-[14.5px] font-semibold text-ink shadow-[inset_0_0_0_1.5px_var(--color-hair-2)]">
+                    <Icon name="plus" size={17} /> {findTemplate(t)?.name ?? t}
+                  </Link>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       );
@@ -160,7 +171,7 @@ export function FieldInput({
       return shell(<Checklist field={field} value={(value as Record<string, ChecklistAnswer>) ?? {}} onChange={onChange} invalid={!!error} env={env} />);
 
     case "table":
-      return shell(<TableInput field={field} rows={(value as TableRow[]) ?? []} onChange={onChange} />);
+      return shell(<TableInput field={field} rows={(value as TableRow[]) ?? []} onChange={onChange} env={env} />);
 
     case "personnel":
       return shell(<PersonnelInput value={(value as string[]) ?? []} onChange={onChange} env={env} label={field.label} />, <Count n={((value as string[]) ?? []).length} />);
@@ -180,21 +191,22 @@ export function FieldInput({
     case "computed": {
       const v = computeValue(env.template, field, env.values);
       const warn = computedWarning(env.template, field, env.values);
+      const blocked = computedBlocked(env.template, field, env.values);
       return (
-        <div id={field.id} className="flex items-center justify-between gap-4 border-y border-hair py-3.5">
-          <span className="text-[15px] font-medium text-ink-2">{field.label}</span>
-          <span className="flex items-center gap-2">
-            {warn && (
-              <span className="inline-flex h-6 items-center gap-1 rounded-full bg-bad-wash px-2.5 text-[12.5px] font-semibold text-bad">
-                <Icon name="alert" size={14} strokeWidth={2} />
-                {field.warnLabel ?? "Check"}
-              </span>
-            )}
-            <span className="tnum text-[22px] font-semibold tracking-[-0.02em]">
+        <div id={field.id} className="border-y border-hair py-3.5">
+          <div className="flex items-baseline justify-between gap-4">
+            <span className="text-[15px] font-medium text-ink-2">{field.label}</span>
+            <span className={cx("tnum text-[22px] font-semibold tracking-[-0.02em] whitespace-nowrap", (warn || blocked) && "text-bad")}>
               {v === null ? "—" : v.toLocaleString("en-US")}
               {v !== null && field.unit && <span className="ml-1 text-[15px] font-medium text-ink-3">{field.unit}</span>}
             </span>
-          </span>
+          </div>
+          {(blocked || warn) && (
+            <p className={cx("mt-2 flex gap-2 text-[14.5px] leading-snug font-medium", blocked ? "rounded-[12px] bg-bad-wash px-3 py-2.5 text-[#7a2117]" : "text-bad")} role={blocked ? "alert" : undefined}>
+              <Icon name="alert" size={17} strokeWidth={2} className="mt-px shrink-0" />
+              {blocked ? field.blockLabel ?? "Over the limit" : field.warnLabel ?? "Check"}
+            </p>
+          )}
         </div>
       );
     }
@@ -391,54 +403,86 @@ function ItemPhotos({ fieldKey, ids, env, onChange }: { fieldKey: string; ids: s
 
 /* ---------- table ---------- */
 
-function TableInput({ field, rows, onChange }: { field: TableField; rows: TableRow[]; onChange: (v: unknown) => void }) {
-  const update = (i: number, patch: Partial<TableRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+function TableInput({ field, rows, onChange, env }: { field: TableField; rows: TableRow[]; onChange: (v: unknown) => void; env: FieldEnv }) {
+  const issueCol = field.actionsForFailed?.issueColumn;
+  // Typing in an auto-filled issue makes it the person's own text (it stops following the checklist note).
+  const update = (i: number, colId: string, v: string) =>
+    onChange(rows.map((r, j) => (j === i ? { ...r, [colId]: v, ...(colId === issueCol ? { _auto: "" } : {}) } : r)));
+  const people = useMemo(() => {
+    const assigned = new Set(env.assigned);
+    const active = env.employees.filter((e) => e.active);
+    return [...active.filter((e) => assigned.has(e.id)), ...active.filter((e) => !assigned.has(e.id))];
+  }, [env.employees, env.assigned]);
+  const checklistLabel = (key?: string) => {
+    if (!key) return null;
+    const [fid, iid] = key.split(".");
+    const f = env.template.sections.flatMap((s) => s.fields).find((x) => x.id === fid);
+    return f?.type === "checklist" ? f.items.find((x) => x.id === iid)?.label ?? null : null;
+  };
   return (
     <div>
       {rows.length > 0 && (
-        <ol className="space-y-3">
-          {rows.map((row, i) => (
-            <li key={row._id} className="rounded-[14px] bg-surface p-3.5 shadow-[0_0_0_1px_var(--color-hair)]">
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="label-mono">Row {i + 1}</span>
-                <button
-                  type="button"
-                  aria-label={`Remove row ${i + 1}`}
-                  onClick={() => onChange(rows.filter((_, j) => j !== i))}
-                  className="press -my-1.5 -mr-1.5 flex h-10 w-10 items-center justify-center rounded-full text-ink-3 hover:bg-bad-wash hover:text-bad"
-                >
-                  <Icon name="trash" size={19} />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                {field.columns.map((c) => (
-                  <label key={c.id} className={cx("block min-w-0", c.type !== "number" && "col-span-2 sm:col-span-1", field.columns.length % 2 === 1 && c === field.columns[0] && "sm:col-span-2")}>
-                    <span className="mb-1 block text-[13px] font-medium text-ink-3">
-                      {c.label}
-                      {c.required && <span className="text-accent-ink"> *</span>}
-                    </span>
-                    {c.type === "select" ? (
-                      <select className="field" value={row[c.id] ?? ""} onChange={(e) => update(i, { [c.id]: e.target.value })}>
-                        <option value="">Choose…</option>
-                        {c.options?.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
+        <ol className="divide-y divide-hair border-y border-hair">
+          {rows.map((row, i) => {
+            const linked = checklistLabel(row._item);
+            return (
+              <li key={row._id} className="py-3.5">
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <span className="label-mono truncate">
+                    {linked ? (
+                      <>
+                        <span className="text-bad">At risk</span> · {linked}
+                      </>
                     ) : (
-                      <input
-                        className="field"
-                        inputMode={c.type === "number" ? "decimal" : undefined}
-                        value={row[c.id] ?? ""}
-                        onChange={(e) => update(i, { [c.id]: e.target.value })}
-                      />
+                      `Row ${i + 1}`
                     )}
-                  </label>
-                ))}
-              </div>
-            </li>
-          ))}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove row ${i + 1}`}
+                    onClick={() => onChange(rows.filter((_, j) => j !== i))}
+                    className="press -my-1.5 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-bad-wash hover:text-bad"
+                  >
+                    <Icon name="trash" size={19} />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {field.columns.map((c) => (
+                    <label key={c.id} className={cx("block min-w-0", c.type !== "number" && "col-span-2 sm:col-span-1", field.columns.length % 2 === 1 && c === field.columns[0] && "sm:col-span-2")}>
+                      <span className="mb-1 block text-[13px] font-medium text-ink-3">
+                        {c.label}
+                        {c.required && <span className="text-accent-ink"> *</span>}
+                      </span>
+                      {c.type === "select" || c.type === "person" ? (
+                        <select className="field" value={row[c.id] ?? ""} onChange={(e) => update(i, c.id, e.target.value)}>
+                          <option value="">Choose…</option>
+                          {c.type === "select"
+                            ? c.options?.map((o) => (
+                                <option key={o.value} value={o.value}>
+                                  {o.label}
+                                </option>
+                              ))
+                            : people.map((e) => (
+                                <option key={e.id} value={e.id}>
+                                  {e.firstName} {e.lastName}
+                                </option>
+                              ))}
+                        </select>
+                      ) : (
+                        <input
+                          className="field"
+                          type={c.type === "date" ? "date" : "text"}
+                          inputMode={c.type === "number" ? "decimal" : undefined}
+                          value={row[c.id] ?? ""}
+                          onChange={(e) => update(i, c.id, e.target.value)}
+                        />
+                      )}
+                    </label>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
         </ol>
       )}
       <Button type="button" variant="secondary" icon="plus" className={cx(rows.length > 0 && "mt-3")} onClick={() => onChange([...rows, { _id: rowId() }])}>

@@ -107,6 +107,68 @@ language sql stable security definer set search_path = public as $$
   select definition from public.form_templates where id = t_id and version = t_version
 $$;
 
+/** The crew list: ids ticked in the first visible personnel field (the same rule as the app's engine). */
+create or replace function public.form_crew(def jsonb, vals jsonb) returns jsonb
+language sql immutable as $$
+  select coalesce((
+    select vals -> (f.v ->> 'id')
+    from jsonb_array_elements(coalesce(def -> 'sections', '[]')) with ordinality as sec(v, i),
+         jsonb_array_elements(coalesce(sec.v -> 'fields', '[]')) with ordinality as f(v, j)
+    where f.v ->> 'type' = 'personnel'
+      and public.form_condition_met(f.v -> 'showIf', vals)
+      and jsonb_typeof(vals -> (f.v ->> 'id')) = 'array'
+    order by sec.i, f.j
+    limit 1
+  ), '[]'::jsonb)
+$$;
+
+/** Why a signature can't go in its slot, or null. Only the person who filed a form signs its "submitter" slot,
+    and crew slots take people on the crew list (or a visitor with no employee id). */
+create or replace function public.form_signer_error(def jsonb, sigs jsonb, vals jsonb, submitted_by text, actor text) returns text
+language plpgsql immutable as $$
+declare
+  s jsonb;
+  slot jsonb;
+  crew jsonb := public.form_crew(def, vals);
+begin
+  for s in select * from jsonb_array_elements(coalesce(sigs, '[]')) loop
+    slot := null;
+    select x into slot from jsonb_array_elements(coalesce(def -> 'signatures', '[]')) x where x ->> 'id' = s ->> 'slot';
+    if slot is null then return 'Unknown signature slot ' || coalesce(s ->> 'slot', ''); end if;
+    if slot ->> 'who' = 'submitter' and (s ->> 'signerId' is distinct from submitted_by or actor is distinct from submitted_by) then
+      return 'Only the person who filed this form can sign ' || (slot ->> 'label');
+    end if;
+    if slot ->> 'who' = 'crew' and s ->> 'signerId' is not null and not (crew ? (s ->> 'signerId')) then
+      return coalesce(s ->> 'signerName', 'This signer') || ' is not on the attendee list';
+    end if;
+  end loop;
+  return null;
+end $$;
+
+/** Void crew signatures from people no longer on the crew list. */
+create or replace function public.form_void_removed_crew(def jsonb, sigs jsonb, vals jsonb, by_id text, at timestamptz,
+                                                         out signatures jsonb, out voided text[])
+language plpgsql immutable as $$
+declare
+  s jsonb;
+  crew jsonb := public.form_crew(def, vals);
+  crew_slots text[];
+begin
+  select coalesce(array_agg(x ->> 'id'), '{}') into crew_slots
+  from jsonb_array_elements(coalesce(def -> 'signatures', '[]')) x where x ->> 'who' = 'crew';
+  signatures := '[]'::jsonb;
+  voided := '{}';
+  for s in select * from jsonb_array_elements(coalesce(sigs, '[]')) loop
+    if coalesce((s ->> 'valid')::boolean, false) and (s ->> 'slot') = any (crew_slots)
+       and s ->> 'signerId' is not null and not (crew ? (s ->> 'signerId')) then
+      s := s || jsonb_build_object('valid', false, 'invalidatedAt', to_jsonb(at), 'invalidatedBy', by_id,
+                                   'invalidatedReason', 'Removed from the attendee list');
+      voided := voided || (s ->> 'id');
+    end if;
+    signatures := signatures || jsonb_build_array(s);
+  end loop;
+end $$;
+
 /* ---------- submit ---------- */
 
 create or replace function public.submit_form(payload jsonb) returns jsonb
@@ -121,6 +183,7 @@ declare
   missing text[];
   new_id text;
   st     text;
+  bad    text;
 begin
   select * into me from public.employees where id = public.current_employee_id();
   if not found then raise exception 'Not signed in' using errcode = 'PT401'; end if;
@@ -148,6 +211,16 @@ begin
   end if;
   st := public.form_slot_status(tpl.definition, sub -> 'signatures');
   if st <> 'complete' then raise exception 'Form is missing required signatures' using errcode = 'PT422'; end if;
+  bad := public.form_signer_error(tpl.definition, sub -> 'signatures', sub -> 'values', me.id, me.id);
+  if bad is not null then raise exception '%', bad using errcode = 'PT422'; end if;
+  if coalesce((tpl.definition ->> 'onePerProjectDay')::boolean, false) then
+    select s.submitted_by_name into bad from public.submissions s
+    where s.template_id = tpl.id and s.project_id = pr.id and s.form_date = (sub ->> 'formDate')::date;
+    if found then
+      raise exception '% already filed the % for % on %. Revise that one instead.', bad, tpl.name, pr.number, sub ->> 'formDate'
+        using errcode = 'PT409';
+    end if;
+  end if;
 
   insert into public.submissions (
     id, idempotency_key, template_id, template_version, template_name, project_id, division_id,
@@ -196,6 +269,8 @@ declare
   ver     integer;
   now_ts  timestamptz := now();
   me_name text;
+  bad     text;
+  unticked text[];
 begin
   select * into me from public.employees where id = public.current_employee_id();
   if not found then raise exception 'Not signed in' using errcode = 'PT401'; end if;
@@ -218,11 +293,17 @@ begin
   touched := public.form_changed_sections(def, cur."values", payload -> 'values');
   select v.signatures, v.voided into sigs, voided
   from public.form_void_signatures(def, cur.signatures, touched, me.id, now_ts) v;
+  -- Crew who were unticked lose their sign-in too.
+  select v.signatures, v.voided into sigs, unticked
+  from public.form_void_removed_crew(def, sigs, payload -> 'values', me.id, now_ts) v;
+  voided := voided || unticked;
 
   select coalesce(jsonb_agg(s), '[]') into added
   from jsonb_array_elements(coalesce(payload -> 'signatures', '[]')) s
   where coalesce((s ->> 'valid')::boolean, false)
     and not exists (select 1 from jsonb_array_elements(sigs) k where k ->> 'id' = s ->> 'id');
+  bad := public.form_signer_error(def, added, payload -> 'values', cur.submitted_by, me.id);
+  if bad is not null then raise exception '%', bad using errcode = 'PT422'; end if;
   sigs := sigs || added;
   ver := cur.version + 1;
 
@@ -265,6 +346,7 @@ declare
   sigs    jsonb;
   ver     integer;
   me_name text;
+  bad     text;
 begin
   select * into me from public.employees where id = public.current_employee_id();
   if not found then raise exception 'Not signed in' using errcode = 'PT401'; end if;
@@ -282,6 +364,8 @@ begin
   select coalesce(jsonb_agg(s), '[]') into added
   from jsonb_array_elements(coalesce(payload -> 'signatures', '[]')) s
   where not exists (select 1 from jsonb_array_elements(cur.signatures) k where k ->> 'id' = s ->> 'id');
+  bad := public.form_signer_error(def, added, cur."values", cur.submitted_by, me.id);
+  if bad is not null then raise exception '%', bad using errcode = 'PT422'; end if;
   sigs := cur.signatures || added;
   ver := cur.version + 1;
 

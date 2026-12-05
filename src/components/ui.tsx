@@ -16,7 +16,8 @@ type Variant = "primary" | "accent" | "secondary" | "ghost" | "danger" | "quiet"
 type Size = "sm" | "md" | "lg" | "xl";
 
 const VARIANT: Record<Variant, string> = {
-  primary: "bg-ink text-white hover:bg-[#25272c] disabled:bg-ink/45",
+  primary:
+    "bg-ink text-white hover:bg-[#25272c] [&:disabled:not([aria-busy=true])]:bg-transparent [&:disabled:not([aria-busy=true])]:text-ink-4 [&:disabled:not([aria-busy=true])]:shadow-[inset_0_0_0_1.5px_var(--color-hair-2)] [&:disabled:not([aria-busy=true])]:hover:bg-transparent",
   accent: "bg-accent text-ink hover:bg-accent-2 disabled:bg-accent/40",
   secondary: "bg-surface text-ink shadow-[inset_0_0_0_1.5px_var(--color-hair-2)] hover:shadow-[inset_0_0_0_1.5px_#6f6b62] disabled:text-ink-4",
   ghost: "text-ink hover:bg-ink/[0.05] disabled:text-ink-4",
@@ -61,6 +62,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <button
       ref={ref}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cx(
         "press inline-flex select-none items-center justify-center whitespace-nowrap font-semibold tracking-[-0.01em] disabled:cursor-not-allowed",
         VARIANT[variant],
@@ -475,7 +477,7 @@ export function Sheet({
             aria-modal="true"
             aria-labelledby={labelledBy ?? (title ? titleId : undefined)}
             className={cx(
-              "relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[22px] bg-paper shadow-[var(--shadow-sheet)] lg:max-h-[86vh] lg:rounded-[20px] lg:shadow-[var(--shadow-pop)]",
+              "relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[22px] bg-paper shadow-[var(--shadow-sheet)] landscape:max-lg:max-h-[100dvh] lg:max-h-[86vh] lg:rounded-[20px] lg:shadow-[var(--shadow-pop)]",
               wide ? "lg:max-w-[760px]" : "lg:max-w-[520px]",
             )}
             initial={reduce ? { opacity: 0 } : { y: "100%" }}

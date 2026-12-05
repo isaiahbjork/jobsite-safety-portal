@@ -6,7 +6,7 @@ import { useCallback } from "react";
 import { useApp } from "@/lib/app/store";
 import { COMPANY } from "@/lib/data/seed-directory";
 import type { Attachment, FormValues, Submission, SubmissionVersion } from "@/lib/data/types";
-import { checklistLabels, computeValue, formatValue, isEmpty, isVisible, type Lookups } from "@/lib/forms/engine";
+import { cellText, checklistLabels, computeValue, formatValue, isEmpty, isVisible, type Lookups } from "@/lib/forms/engine";
 import type { ChecklistAnswer, FormTemplate, TableRow } from "@/lib/forms/schema";
 import { buildFormPdf, downloadBytes, pdfFileName } from "@/lib/pdf/form-pdf";
 import { findTemplate } from "@/lib/forms/templates";
@@ -94,7 +94,7 @@ export function RecordBody({ template, values, attachments, lookups, highlight }
                                     const raw = String(r[c.id] ?? "");
                                     return (
                                       <td key={c.id} className="px-1 py-1.5 align-top">
-                                        {(c.type === "select" ? c.options?.find((o) => o.value === raw)?.label : raw) || "—"}
+                                        {cellText(c, raw, lookups) || "—"}
                                         {raw && c.unit ? ` ${c.unit}` : ""}
                                       </td>
                                     );

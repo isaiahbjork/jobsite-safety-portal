@@ -139,6 +139,74 @@ export function computedWarning(template: FormTemplate, field: ComputedField, va
   return field.warnAbove !== undefined && v !== null && v > field.warnAbove;
 }
 
+export function computedBlocked(template: FormTemplate, field: ComputedField, values: FormValues) {
+  const v = computeValue(template, field, values);
+  return field.blockAbove !== undefined && v !== null && v > field.blockAbove;
+}
+
+/* ---------- checklist items at risk and their corrective actions ---------- */
+
+export interface FailedItem {
+  /** "field.item" */
+  key: string;
+  label: string;
+  note: string;
+}
+
+export function failedItems(template: FormTemplate, values: FormValues): FailedItem[] {
+  const out: FailedItem[] = [];
+  for (const { field } of eachField(template)) {
+    if (field.type !== "checklist" || !isVisible(field, values)) continue;
+    const answers = (values[field.id] as Record<string, ChecklistAnswer>) ?? {};
+    for (const item of field.items) if (answers[item.id]?.r === "fail") out.push({ key: `${field.id}.${item.id}`, label: item.label, note: answers[item.id]?.note?.trim() ?? "" });
+  }
+  return out;
+}
+
+/** The table that tracks corrective actions for failed checklist items, if the template has one. */
+export function actionsTable(template: FormTemplate) {
+  for (const { field } of eachField(template)) if (field.type === "table" && field.actionsForFailed) return field;
+  return null;
+}
+
+/**
+ * Keep one corrective-action row per failed item: add a row for each newly failed item (issue prefilled from the
+ * item and its note), and drop auto rows nobody filled in once their item is no longer failed. While a row is
+ * still auto (`_auto`), its issue follows the item's note; typing in the issue cell makes it the person's own.
+ */
+export function syncActionRows(template: FormTemplate, values: FormValues): FormValues {
+  const table = actionsTable(template);
+  if (!table?.actionsForFailed) return values;
+  const issueCol = table.actionsForFailed.issueColumn;
+  const failed = new Map(failedItems(template, values).map((f) => [f.key, f]));
+  const rows = (values[table.id] as TableRow[]) ?? [];
+  const issueText = (f: FailedItem) => (f.note ? `${f.label}: ${f.note}` : f.label);
+  let changed = false;
+  const next: TableRow[] = [];
+  for (const r of rows) {
+    const f = r._item ? failed.get(r._item) : undefined;
+    if (r._item && !f) {
+      const filled = table.columns.some((c) => c.id !== issueCol && c.id !== "status" && String(r[c.id] ?? "").trim());
+      if (!filled && r._auto) {
+        changed = true;
+        continue;
+      }
+    }
+    if (f && r._auto && r[issueCol] !== issueText(f)) {
+      next.push({ ...r, [issueCol]: issueText(f) });
+      changed = true;
+      continue;
+    }
+    next.push(r);
+  }
+  for (const f of failed.values()) {
+    if (next.some((r) => r._item === f.key)) continue;
+    next.push({ _id: rowId(), _item: f.key, _auto: "1", [issueCol]: issueText(f), status: "open" } as TableRow);
+    changed = true;
+  }
+  return changed ? { ...values, [table.id]: next } : values;
+}
+
 /* ---------- validation ---------- */
 
 export function validateField(field: Field, value: unknown): string | null {
@@ -161,6 +229,16 @@ export function validateField(field: Field, value: unknown): string | null {
     case "textarea":
       if (field.maxLength && String(value).length > field.maxLength) return `Keep it under ${field.maxLength} characters`;
       return null;
+    case "date":
+    case "datetime": {
+      if (!field.noFuture) return null;
+      const d = new Date();
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      const now = `${today}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      const v = String(value);
+      return (field.type === "date" ? v > today : v.slice(0, 16) > now) ? "Can’t be in the future" : null;
+    }
     case "personnel":
       if (field.minCount && (value as string[]).length < field.minCount) return `Select at least ${field.minCount}`;
       return null;
@@ -209,6 +287,74 @@ export function crewToSign(template: FormTemplate, values: FormValues, submitter
   return [];
 }
 
+/** Everyone ticked on the form's crew list, including the person filling it in. */
+export function crewList(template: FormTemplate, values: FormValues): string[] {
+  return crewToSign(template, values);
+}
+
+/** Whether a slot must be signed for these values (a conditional slot only counts while its trigger is on). */
+export function slotRequired(template: FormTemplate, slot: SignatureSlot, values?: FormValues): boolean {
+  if (slot.requiredWhenWarn) {
+    if (!values) return false;
+    const f = findField(template, slot.requiredWhenWarn)?.field;
+    return f?.type === "computed" ? computedWarning(template, f, values) : false;
+  }
+  return !!slot.required;
+}
+
+/** Whether to show a slot at all. Conditional slots appear once triggered, or once someone has signed them. */
+export function slotShown(template: FormTemplate, slot: SignatureSlot, values: FormValues, signatures: Signature[]) {
+  return !slot.requiredWhenWarn || slotRequired(template, slot, values) || signatures.some((s) => s.slot === slot.id);
+}
+
+export interface SignerContext {
+  /** The person the record belongs to. Only they sign "submitter" slots. */
+  submittedBy: string;
+  /** The person sending the signature. */
+  actorId: string;
+  values: FormValues;
+}
+
+/** Why this signature can't go in its slot, or null when it can. The same rule runs on the server. */
+export function signerError(template: FormTemplate, sig: Signature, ctx: SignerContext): string | null {
+  const slot = template.signatures.find((s) => s.id === sig.slot);
+  if (!slot) return `Unknown signature slot ${sig.slot}`;
+  if (slot.who === "submitter" && (sig.signerId !== ctx.submittedBy || ctx.actorId !== ctx.submittedBy))
+    return `Only the person who filed this form can sign “${slot.label}”`;
+  if (slot.who === "crew" && sig.signerId && !crewList(template, ctx.values).includes(sig.signerId)) return `${sig.signerName} isn’t on the attendee list`;
+  return null;
+}
+
+export function firstSignerError(template: FormTemplate, sigs: Signature[], ctx: SignerContext): string | null {
+  for (const s of sigs) {
+    const e = signerError(template, s, ctx);
+    if (e) return e;
+  }
+  return null;
+}
+
+/** Crew signatures from people no longer ticked on the crew list don't count: void them (records) ... */
+export function voidRemovedCrew(template: FormTemplate, values: FormValues, signatures: Signature[], by: string, at: string): { signatures: Signature[]; voided: Signature[] } {
+  const crew = new Set(crewList(template, values));
+  const crewSlots = new Set(template.signatures.filter((s) => s.who === "crew").map((s) => s.id));
+  const voided: Signature[] = [];
+  const next = signatures.map((s) => {
+    if (!s.valid || !crewSlots.has(s.slot) || !s.signerId || crew.has(s.signerId)) return s;
+    const v = { ...s, valid: false, invalidatedAt: at, invalidatedBy: by, invalidatedReason: "Removed from the attendee list" };
+    voided.push(v);
+    return v;
+  });
+  return { signatures: next, voided };
+}
+
+/** ... or drop them (drafts, where nothing was filed yet). */
+export function dropRemovedCrew(template: FormTemplate, values: FormValues, signatures: Signature[]): Signature[] {
+  const crew = new Set(crewList(template, values));
+  const crewSlots = new Set(template.signatures.filter((s) => s.who === "crew").map((s) => s.id));
+  const next = signatures.filter((s) => !crewSlots.has(s.slot) || !s.signerId || crew.has(s.signerId));
+  return next.length === signatures.length ? signatures : next;
+}
+
 export interface ValidateOptions {
   /** The person filling the form in. Crew slots need every other ticked attendee. */
   submitterId?: string;
@@ -217,9 +363,17 @@ export interface ValidateOptions {
 export function validate(template: FormTemplate, values: FormValues, signatures: Signature[] = [], opts: ValidateOptions = {}): ValidationResult {
   const fieldErrors: Record<string, string> = {};
   let firstErrorId: string | null = null;
+  const actions = actionsTable(template);
+  const failed = actions ? failedItems(template, values) : [];
   for (const { field } of eachField(template)) {
     if (!isVisible(field, values)) continue;
-    const err = validateField(field, values[field.id]);
+    let err = validateField(field, values[field.id]);
+    if (!err && field.type === "computed" && computedBlocked(template, field, values)) err = field.blockLabel ?? `Over ${field.blockAbove}${field.unit ?? ""}`;
+    if (!err && actions && field.id === actions.id && failed.length) {
+      const rows = (values[field.id] as TableRow[]) ?? [];
+      const missing = failed.filter((f) => !rows.some((r) => r._item === f.key));
+      if (missing.length) err = `${missing.length} item${missing.length === 1 ? "" : "s"} at risk ${missing.length === 1 ? "has" : "have"} no corrective action`;
+    }
     if (err) {
       fieldErrors[field.id] = err;
       firstErrorId ??= field.id;
@@ -228,7 +382,8 @@ export function validate(template: FormTemplate, values: FormValues, signatures:
   const signatureErrors: Record<string, string> = {};
   for (const slot of template.signatures) {
     const valid = validSignatures(signatures, slot.id);
-    if (slot.required && slot.who === "crew") {
+    const required = slotRequired(template, slot, values);
+    if (required && slot.who === "crew") {
       const crew = crewToSign(template, values, opts.submitterId);
       const missing = crew.filter((id) => !valid.some((sg) => sg.signerId === id));
       if (missing.length || valid.length === 0) {
@@ -239,8 +394,8 @@ export function validate(template: FormTemplate, values: FormValues, signatures:
       }
       continue;
     }
-    if (slot.required && valid.length === 0) {
-      signatureErrors[slot.id] = "Signature required";
+    if (required && valid.length === 0) {
+      signatureErrors[slot.id] = slot.requiredWhenWarn ? `${slot.label} is required for this form` : "Signature required";
       firstErrorId ??= `sig-${slot.id}`;
     }
   }
@@ -276,7 +431,7 @@ export function progress(template: FormTemplate, values: FormValues, signatures:
   const sections = sectionProgress(template, values);
   const fieldDone = sections.reduce((a, s) => a + s.done, 0);
   const fieldTotal = sections.reduce((a, s) => a + s.total, 0);
-  const sigRequired = template.signatures.filter((s) => s.required);
+  const sigRequired = template.signatures.filter((s) => slotRequired(template, s, values));
   const sigDone = sigRequired.filter((s) => validSignatures(signatures, s.id).length > 0).length;
   const done = fieldDone + sigDone;
   const total = fieldTotal + sigRequired.length;
@@ -386,11 +541,35 @@ export function formatValue(template: FormTemplate, field: Field, value: unknown
   }
 }
 
-function cell(column: { type: string; options?: { value: string; label: string }[] }, v: unknown) {
+/** A table cell as people read it: option labels, names for person columns, dates spelled out. Empty is "". */
+export function cellText(column: { type: string; options?: { value: string; label: string }[] }, v: unknown, lookups: Lookups = DEFAULT_LOOKUPS) {
   const s = String(v ?? "").trim();
-  if (!s) return "—";
+  if (!s) return "";
   if (column.type === "select") return column.options?.find((o) => o.value === s)?.label ?? s;
+  if (column.type === "person") return lookups.employeeName(s);
+  if (column.type === "date") return fmtDate(s);
   return s;
+}
+
+function cell(column: { type: string; options?: { value: string; label: string }[] }, v: unknown, lookups: Lookups = DEFAULT_LOOKUPS) {
+  return cellText(column, v, lookups) || "—";
+}
+
+/** formatValue with nothing hidden behind a count: every table row and every item not marked safe. For exports. */
+export function formatValueFull(template: FormTemplate, field: Field, value: unknown, values: FormValues, lookups: Lookups = DEFAULT_LOOKUPS): string {
+  if (field.type === "table") {
+    const rows = (value as TableRow[]) ?? [];
+    return rows.map((r) => field.columns.map((c) => cellText(c, r[c.id], lookups)).filter(Boolean).join(" / ")).join("; ");
+  }
+  if (field.type === "checklist") {
+    const answers = (value as Record<string, ChecklistAnswer>) ?? {};
+    const labels = checklistLabels(field);
+    const flagged = field.items.filter((i) => answers[i.id]?.r === "fail").map((i) => `${labels.fail}: ${i.label}${answers[i.id]?.note ? ` (${answers[i.id]!.note})` : ""}`);
+    const base = formatValue(template, field, value, values, lookups);
+    return flagged.length ? `${base}. ${flagged.join("; ")}` : base;
+  }
+  const out = formatValue(template, field, value, values, lookups);
+  return out === "—" ? "" : out;
 }
 
 /* ---------- revisions ---------- */
@@ -428,13 +607,13 @@ export function diffValues(template: FormTemplate, before: FormValues, after: Fo
         const x = ra.find((r) => r._id === id);
         const y = rb.find((r) => r._id === id);
         const rowLabel = `${field.label}, row ${n}`;
-        const summary = (r: TableRow) => field.columns.map((c) => cell(c, r[c.id])).join(" / ");
+        const summary = (r: TableRow) => field.columns.map((c) => cell(c, r[c.id], lookups)).join(" / ");
         if (!x && y) changes.push({ fieldId: `${field.id}.${id}`, label: rowLabel, section: section.title, before: "—", after: `Added: ${summary(y)}` });
         else if (x && !y) changes.push({ fieldId: `${field.id}.${id}`, label: rowLabel, section: section.title, before: summary(x), after: "Removed" });
         else if (x && y)
           for (const c of field.columns)
-            if (cell(c, x[c.id]) !== cell(c, y[c.id]))
-              changes.push({ fieldId: `${field.id}.${id}.${c.id}`, label: `${rowLabel} · ${c.label}`, section: section.title, before: cell(c, x[c.id]), after: cell(c, y[c.id]) });
+            if (cell(c, x[c.id], lookups) !== cell(c, y[c.id], lookups))
+              changes.push({ fieldId: `${field.id}.${id}.${c.id}`, label: `${rowLabel} · ${c.label}`, section: section.title, before: cell(c, x[c.id], lookups), after: cell(c, y[c.id], lookups) });
       }
       continue;
     }
@@ -500,24 +679,24 @@ export function invalidateSignatures(
 }
 
 /** A record is complete when every required slot holds a valid signature. */
-export function completionStatus(template: FormTemplate, signatures: Signature[]): CompletionStatus {
-  return template.signatures.every((slot) => !slot.required || validSignatures(signatures, slot.id).length > 0)
+export function completionStatus(template: FormTemplate, signatures: Signature[], values?: FormValues): CompletionStatus {
+  return template.signatures.every((slot) => !slotRequired(template, slot, values) || validSignatures(signatures, slot.id).length > 0)
     ? "complete"
     : "needs_signatures";
 }
 
 /** Slots that need a fresh signature: required slots with none valid, plus any slot whose signature was voided. */
-export function slotsNeedingSignature(template: FormTemplate, signatures: Signature[]) {
+export function slotsNeedingSignature(template: FormTemplate, signatures: Signature[], values?: FormValues) {
   return template.signatures.filter((slot) => {
     const valid = validSignatures(signatures, slot.id).length > 0;
     const voided = signatures.some((s) => s.slot === slot.id && !s.valid);
-    return (slot.required && !valid) || (voided && !valid);
+    return (slotRequired(template, slot, values) && !valid) || (voided && !valid);
   });
 }
 
 /* ---------- summaries ---------- */
 
-export function summarize(template: FormTemplate, values: FormValues, lookups: Lookups = DEFAULT_LOOKUPS): string {
+export function summarize(template: FormTemplate, values: FormValues, lookups: Lookups = DEFAULT_LOOKUPS, opts: { full?: boolean } = {}): string {
   const parts: string[] = [];
   for (const id of template.summary ?? []) {
     const found = findField(template, id);
@@ -536,13 +715,13 @@ export function summarize(template: FormTemplate, values: FormValues, lookups: L
     }
     if (field.type === "table") {
       const rows = (v as TableRow[]) ?? [];
-      const first = rows[0] ? String(Object.entries(rows[0]).find(([k]) => k !== "_id")?.[1] ?? "") : "";
+      const first = rows[0] ? String(Object.entries(rows[0]).find(([k]) => !k.startsWith("_"))?.[1] ?? "") : "";
       if (first) parts.push(rows.length > 1 ? `${first} +${rows.length - 1}` : first);
       continue;
     }
     if (isEmpty(field, v)) continue;
     const text = formatValue(template, field, v, values, lookups);
-    parts.push(text.length > 72 ? `${text.slice(0, 70).trimEnd()}…` : text);
+    parts.push(!opts.full && text.length > 72 ? `${text.slice(0, 70).trimEnd()}…` : text);
   }
   return parts.join(" · ");
 }

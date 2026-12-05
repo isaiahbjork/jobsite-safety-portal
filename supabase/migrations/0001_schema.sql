@@ -169,16 +169,29 @@ create table public.submissions (
   revised_at        timestamptz,
   revised_by        text references public.employees (id),
   revised_by_name   text,
-  search_text       text generated always as (
-    lower(
-      coalesce(context #>> '{project,name}', '') || ' ' ||
-      coalesce(context #>> '{project,number}', '') || ' ' ||
-      submitted_by_name || ' ' || template_name || ' ' || id
-    )
-  ) stored,
+  search_text       text not null default '', -- kept by submissions_search_text() below
   foreign key (template_id, template_version) references public.form_templates (id, version)
 );
 create index submissions_project_date on public.submissions (project_id, form_date desc);
+-- One Daily Report per project per day, so crew hours are never counted twice.
+create unique index submissions_one_daily_report on public.submissions (project_id, form_date) where template_id = 'daily-report';
+
+-- What the records search box matches: project, person and form name, the id, everything written on the form,
+-- the names of the crew ticked on it and of everyone who signed.
+create function public.submissions_search_text() returns trigger
+language plpgsql as $$
+begin
+  new.search_text := lower(concat_ws(' ',
+    new.context #>> '{project,name}', new.context #>> '{project,number}', new.submitted_by_name, new.template_name, new.id,
+    new."values"::text,
+    (select string_agg(e.first_name || ' ' || e.last_name, ' ') from public.employees e
+      where new."values"::text like '%"' || e.id || '"%'),
+    (select string_agg(s ->> 'signerName', ' ') from jsonb_array_elements(new.signatures) s)
+  ));
+  return new;
+end $$;
+create trigger submissions_search_text before insert or update of "values", signatures, context, submitted_by_name, template_name
+  on public.submissions for each row execute function public.submissions_search_text();
 create index submissions_submitted_by on public.submissions (submitted_by, submitted_at desc);
 create index submissions_form_date on public.submissions (form_date desc);
 

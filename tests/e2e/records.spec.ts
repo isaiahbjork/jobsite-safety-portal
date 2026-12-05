@@ -4,7 +4,8 @@ import { footerFits, isPhone, sign, signInAs } from "./helpers";
 test("records: calendar by project, filters, bulk ZIP", async ({ page }) => {
   await signInAs(page, "admin");
   await page.goto("records/");
-  if (isPhone(page)) await page.getByRole("button", { name: /Pick a day/ }).click();
+  // The calendar folds above the list below 1536 px; open it.
+  if ((page.viewportSize()?.width ?? 1440) < 1536) await page.getByRole("button", { name: /Pick a day/ }).click();
   await expect(page.getByTestId("calendar")).toBeVisible();
   const project = page.getByTestId("records-project");
   await project.selectOption((await project.locator("option", { hasText: "25-114" }).getAttribute("value"))!);
@@ -64,4 +65,26 @@ test("records keep their filters after opening a record", async ({ page }) => {
   await page.waitForURL(/forms\/view/);
   await page.goBack();
   await expect(page.getByTestId("records-project")).toHaveValue(v);
+});
+
+test("someone else's revision waits on the person who filed it to re-sign", async ({ page }) => {
+  await signInAs(page, "admin");
+  await page.goto("records/?form=daily-report");
+  const rows = isPhone(page) ? page.getByTestId("record-row") : page.getByTestId("records-table").locator("tbody tr");
+  await rows.filter({ hasText: "Daily Report" }).first().click();
+  await page.waitForURL(/forms\/view/);
+  await page.getByTestId("revise").click();
+  await page.waitForURL(/forms\/fill/);
+  // The admin sees whose slot it is, and gets no way to sign it.
+  const what = page.getByLabel("What got done today");
+  await what.fill(`${await what.inputValue()} Checked by the office.`);
+  await expect(page.getByTestId("waiting-on-submitter")).toBeVisible();
+  await expect(page.getByTestId("sign-submitter")).toHaveCount(0);
+  await page.getByTestId("submit-form").click();
+  await page.getByPlaceholder(/Corrected crew count/).fill("Office check");
+  await page.getByTestId("confirm-revision").click();
+  await page.waitForURL(/forms\/view/);
+  await expect(page.getByText("Needs signatures").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("waiting-on-submitter")).toBeVisible();
+  await expect(page.getByTestId("collect-signatures")).toHaveCount(0);
 });

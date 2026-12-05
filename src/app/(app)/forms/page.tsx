@@ -89,8 +89,7 @@ function NewForm({ cat }: { cat: FormCategory | null }) {
   async function begin(t: FormTemplate) {
     if (!project || !me || !dir) return setPick(true);
     setStarting(t.id);
-    const d = await beginForm(adapter, t.id, project, me, dir.employees);
-    router.push(`/forms/fill/?d=${d.id}`);
+    router.push(await beginForm(adapter, t.id, project, me, dir.employees));
   }
 
   return (

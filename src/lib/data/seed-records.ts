@@ -312,7 +312,7 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
       revisedBy: null,
       revisedByName: null,
     };
-    s.status = completionStatus(t, s.signatures);
+    s.status = completionStatus(t, s.signatures, s.values);
     submissions.push(s);
     return s;
   }
@@ -401,8 +401,27 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
         const t = getTemplate("site-inspection");
         const values: FormValues = { corrective: [], photos: [], notes: "" };
         for (const s of t.sections) for (const f of s.fields) if (f.type === "checklist") values[f.id] = answers(f.items.map((x) => x.id));
-        const fails = Object.values(values).flatMap((v) => (typeof v === "object" && v && !Array.isArray(v) ? Object.values(v as Record<string, ChecklistAnswer>) : [])).filter((a) => a.r === "fail").length;
-        values.corrective = Array.from({ length: fails }, (_, k) => ({ _id: `c${k}`, issue: pick(["Guardrail missing at stair 2 landing", "Cord across walkway at L1", "Extinguisher tag out of date", "Ladder not tied off", "Debris at the east exit"]), owner: name(lead.id), due: "Same day", status: "fixed" }));
+        // One corrective action per item at risk, linked to the item, with an owner and a due date.
+        const failed = t.sections.flatMap((s) => s.fields).flatMap((f) =>
+          f.type === "checklist" ? f.items.filter((it) => (values[f.id] as Record<string, ChecklistAnswer>)[it.id]?.r === "fail").map((it) => ({ key: `${f.id}.${it.id}`, label: it.label })) : [],
+        );
+        const recent = (end.getTime() - date.getTime()) / 86_400_000 < 4;
+        values.corrective = failed.map((x, k) => {
+          const fixedNow = chance(0.6);
+          const due = new Date(date.getTime() + (fixedNow ? 0 : pick([1, 2, 3, 5])) * 86_400_000);
+          const where = pick(["at the east stair", "on the level 2 deck", "at the loading dock", "along the north elevation", "by the site trailers"]);
+          const note = fixedNow ? `Found ${where}. Corrected on the spot with the foreman.` : `Found ${where}. Crew told; the foreman is fixing it.`;
+          const [fid, iid] = x.key.split(".");
+          (values[fid] as Record<string, ChecklistAnswer>)[iid] = { r: "fail", note };
+          return {
+            _id: `c${k}`,
+            _item: x.key,
+            issue: `${x.label}: ${note}`,
+            owner: lead.id,
+            due: `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`,
+            status: fixedNow ? "fixed" : recent ? "open" : "closed",
+          };
+        });
         make(p, "site-inspection", sup, date, 10, values, (at) => [signature("inspector", sup, at)]);
       }
 
@@ -481,11 +500,17 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
             wind_limit: 20,
             precheck: { exclusion: { r: "pass" }, rigging_inspected: { r: "pass" }, taglines: { r: "pass" }, comms: { r: "pass" }, meeting: { r: "pass" } },
           },
-          (at) => [
-            signature("supervisor", sup, at),
-            signature("operator", { name: "Curt Lassiter", role: "Crane operator" }, at, 1),
-            signature("rigger", emp.get("emp-grant-ivers")!, at, 2),
-          ],
+          (at) => {
+            const sigs = [
+              signature("supervisor", sup, at),
+              signature("operator", { name: "Curt Lassiter", role: "Crane operator" }, at, 1),
+              signature("rigger", emp.get("emp-grant-ivers")!, at, 2),
+            ];
+            // Over 75 % of chart capacity is a critical lift: the PM signs off.
+            const pm = p.pmId ? emp.get(p.pmId) : undefined;
+            if ((load[1] + load[2]) / load[3] > 0.75 && pm) sigs.push(signature("pm", pm, at, 3));
+            return sigs;
+          },
         );
       }
       if ((structural || p.id === "prj-26-019") && chance(0.07)) {
@@ -664,7 +689,7 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
     s.revisedAt = revisedAt.toISOString();
     s.revisedBy = reviser.id;
     s.revisedByName = name(reviser.id);
-    s.status = completionStatus(t, finalSigs);
+    s.status = completionStatus(t, finalSigs, s.values);
     versions.push({
       id: `${s.id}-v2`,
       submissionId: s.id,

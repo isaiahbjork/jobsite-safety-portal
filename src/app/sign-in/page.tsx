@@ -31,6 +31,10 @@ export default function SignInPage() {
   async function submit(ev: FormEvent) {
     ev.preventDefault();
     if (!adapter) return;
+    if (!email.trim() || !password) {
+      setError(!email.trim() ? "Enter your work email." : "Enter your password.");
+      return;
+    }
     setError(null);
     setBusy("form");
     try {
@@ -98,7 +102,7 @@ export default function SignInPage() {
             <Icon name="alert" size={18} /> {error}
           </p>
         )}
-        <Button type="submit" variant="primary" size="lg" block loading={busy === "form"} disabled={!email || !password || !adapter}>
+        <Button type="submit" variant="primary" size="lg" block loading={busy === "form"} disabled={!adapter}>
           Sign in
         </Button>
       </form>

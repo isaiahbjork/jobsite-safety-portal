@@ -225,12 +225,46 @@ describe("revisions", () => {
       idempotencyKey: "rev-2",
       submissionId: "sub-k-eli-1",
       baseVersion: 1,
-      values: { topic: "tt-ladders", attendees: ["emp-eli"], duration: 10 },
+      values: { topic: "tt-ladders", attendees: ["emp-eli", "emp-ezra"], duration: 10, photos: ["ph-talk"] },
       signatures: [],
       attachments: [],
-      reason: "Ezra left early",
+      reason: "Added the photo",
     });
     expect(r.voided).toHaveLength(1); // presenter only
+  });
+
+  it("unticking someone voids their crew sign-in", async () => {
+    const r = await revise("sam", {
+      idempotencyKey: "rev-2b",
+      submissionId: "sub-k-eli-1",
+      baseVersion: 2,
+      values: { topic: "tt-ladders", attendees: ["emp-eli"], duration: 10, photos: ["ph-talk"] },
+      signatures: [],
+      attachments: [],
+      reason: "Ezra left before the talk",
+    });
+    expect(r.voided).toHaveLength(1);
+    const s = await db.query<{ signatures: { slot: string; signerId: string; valid: boolean; invalidatedReason?: string }[] }>(`select signatures from public.submissions where id = 'sub-k-eli-1'`);
+    const ezra = s.rows[0].signatures.find((x) => x.slot === "crew" && x.signerId === "emp-ezra")!;
+    expect(ezra.valid).toBe(false);
+    expect(ezra.invalidatedReason).toBe("Removed from the attendee list");
+  });
+
+  it("only the person who filed a form signs its submitter slot", async () => {
+    // Sam revised Ezra's talk, which voided Ezra's presenter signature. Sam can't sign it in Ezra's place.
+    const asSam = { ...sig("presenter", "emp-sam") };
+    const asEzra = { ...sig("presenter", "emp-ezra") };
+    const add = (who: Who, key: string, signatures: unknown[]) =>
+      as(who, async () => (await db.query(`select public.add_signatures($1::jsonb) as r`, [JSON.stringify({ idempotencyKey: key, submissionId: "sub-k-ezra-1", signatures })])).rows);
+    expect((await errorOf(add("sam", "sig-x1", [asSam]))).message).toMatch(/Only the person who filed/);
+    expect((await errorOf(add("sam", "sig-x2", [asEzra]))).message).toMatch(/Only the person who filed/);
+  });
+
+  it("crew slots take only people on the attendee list", async () => {
+    const e = await errorOf(
+      as("ezra", async () => db.query(`select public.add_signatures($1::jsonb)`, [JSON.stringify({ idempotencyKey: "sig-x3", submissionId: "sub-k-ezra-1", signatures: [sig("crew", "emp-gail")] })])),
+    );
+    expect(e.message).toMatch(/not on the attendee list/);
   });
 
   it("a stale revision is rejected", async () => {
@@ -262,6 +296,23 @@ describe("revisions", () => {
     expect(r.version).toBe(3);
     const s = await db.query<{ status: string }>(`select status from public.submissions where id = 'sub-k-ezra-1'`);
     expect(s.rows[0].status).toBe("complete");
+  });
+
+  it("records search covers what's written on the form and who's on it", async () => {
+    const r = await db.query<{ search_text: string }>(`select search_text from public.submissions where id = 'sub-k-ezra-1'`);
+    expect(r.rows[0].search_text).toContain("eli test"); // a crew member's name, not just their id
+    expect(r.rows[0].search_text).toContain("tt-heat");
+  });
+
+  it("allows one daily report per project per day", async () => {
+    const row = (id: string) =>
+      db.query(
+        `insert into public.submissions (id, idempotency_key, template_id, template_version, project_id, division_id, submitted_by, submitted_by_name, form_date, started_at, context, status)
+         select $1, $1, id, version, 'prj-1', 'div-com', 'emp-eli', 'Eli Test', '2026-11-03', now(), '{}', 'complete' from public.form_templates where id = 'daily-report' order by version desc limit 1`,
+        [id],
+      );
+    await row("dr-a");
+    expect((await errorOf(row("dr-b"))).message).toMatch(/submissions_one_daily_report/);
   });
 
   it("history is append-only", async () => {

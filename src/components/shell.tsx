@@ -38,11 +38,32 @@ function allowed(item: NavItem, tiles: Tile[]) {
   return item.tiles.length === 0 || item.tiles.some((t) => tiles.includes(t));
 }
 
-function isActive(item: NavItem, path: string) {
+/** A record opened from Records keeps Records highlighted; opened from Forms or Home, it's under Forms. */
+function isActive(item: NavItem, path: string, from: string) {
   const p = path.replace(/\/$/, "") || "/";
   const h = item.href.replace(/\/$/, "");
+  if (p.startsWith("/forms/view") && from.startsWith("/records")) return h === "/records";
   if (p === h) return true;
   return (item.match ?? []).some((m) => p.startsWith(m));
+}
+
+/** The last section visited before a record view, kept across reloads in this tab. */
+function useNavFrom(path: string) {
+  const [from, setFrom] = useState(() => {
+    try {
+      return typeof window === "undefined" ? "" : sessionStorage.getItem("nav-from") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  useEffect(() => {
+    if (path.startsWith("/forms/view")) return;
+    setFrom(path);
+    try {
+      sessionStorage.setItem("nav-from", path);
+    } catch {}
+  }, [path]);
+  return from;
 }
 
 /** Guards the signed-in area and lays out the phone and desktop chrome. */
@@ -67,6 +88,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[264px_1fr]">
+      <a href="#main" className="sr-only z-[60] rounded-[10px] bg-ink px-4 py-3 font-semibold text-white focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
+        Skip to content
+      </a>
       <Sidebar />
       <div className="min-w-0 pb-[calc(var(--nav-h)+var(--safe-bottom)+16px)] lg:pb-0">{children}</div>
       <BottomNav />
@@ -79,6 +103,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 function Sidebar() {
   const { tiles, me, askSignOut } = useApp();
   const path = usePathname();
+  const from = useNavFrom(path);
   const groups: [string, NavItem[]][] = [
     ["Field", FIELD.filter((i) => allowed(i, tiles))],
     ["Office", OFFICE.filter((i) => allowed(i, tiles))],
@@ -98,7 +123,7 @@ function Sidebar() {
               <div className="label-mono px-3 pb-2 text-[10.5px]">{label}</div>
               <ul className="space-y-0.5">
                 {items.map((item) => {
-                  const active = isActive(item, path);
+                  const active = isActive(item, path, from);
                   return (
                     <li key={item.href}>
                       <Link
@@ -149,6 +174,7 @@ function Sidebar() {
 function BottomNav() {
   const { tiles } = useApp();
   const path = usePathname();
+  const from = useNavFrom(path);
   // A form gets the whole screen; its own bar has Submit.
   const hidden = path.includes("/forms/fill");
   const items: NavItem[] = [
@@ -166,7 +192,7 @@ function BottomNav() {
     >
       <ul className="mx-auto flex h-[var(--nav-h)] max-w-[560px] items-stretch">
         {items.map((item) => {
-          const active = isActive(item, path);
+          const active = isActive(item, path, from);
           return (
             <li key={item.href} className="flex-1">
               <Link
@@ -251,7 +277,9 @@ export function Screen({
           </div>
         )}
       </header>
-      <main className={cx("mx-auto w-full overflow-x-clip", bleed ? "" : "px-5 lg:px-10", width, "pb-10")}>{children}</main>
+      <main id="main" tabIndex={-1} className={cx("mx-auto w-full overflow-x-clip outline-none", bleed ? "" : "px-5 lg:px-10", width, "pb-10")}>
+        {children}
+      </main>
     </>
   );
 }

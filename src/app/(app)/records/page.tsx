@@ -9,7 +9,7 @@ import { Screen } from "@/components/shell";
 import { Button, Chips, Empty, IconButton, Pill, Segmented, Sheet, Spinner, cx, fmtDate } from "@/components/ui";
 import { useApp } from "@/lib/app/store";
 import type { CompletionStatus, RecordQuery, Submission } from "@/lib/data/types";
-import { summarize } from "@/lib/forms/engine";
+import { eachField, formatValueFull, summarize } from "@/lib/forms/engine";
 import { TEMPLATES, findTemplate } from "@/lib/forms/templates";
 import { downloadBytes } from "@/lib/pdf/form-pdf";
 
@@ -30,6 +30,13 @@ interface Filters {
   text: string;
 }
 const NO_FILTERS: Filters = { projectId: "", divisionIds: [], templateIds: [], employeeId: "", from: "", to: "", status: "", revised: "", text: "" };
+
+/** One CSV cell, quoted. Text that a spreadsheet would run as a formula (= + - @) is prefixed with an apostrophe. */
+function csvCell(v: string) {
+  const t = String(v ?? "");
+  const safe = /^[=+\-@\t\r]/.test(t) ? `'${t}` : t;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
 
 export default function RecordsPage() {
   return (
@@ -163,7 +170,7 @@ function Records() {
     const z = new JSZip();
     setZip({ done: 0, total: subs.length });
     const csv = [["record_id", "form", "project_number", "project", "form_date", "submitted_by", "submitted_at", "status", "version", "file"].join(",")];
-    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const esc = csvCell;
     try {
       for (const [i, s] of subs.entries()) {
         const { bytes, name } = await build(s);
@@ -184,32 +191,51 @@ function Records() {
   }
 
   function csvDownload(rowsOut: string[][], name: string) {
-    const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
-    downloadBytes(new Blob([rowsOut.map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv" }), name, "text/csv");
+    downloadBytes(new Blob([rowsOut.map((r) => r.map(csvCell).join(",")).join("\n")], { type: "text/csv" }), name, "text/csv");
   }
 
+  /** Every record with its full summary. Filtered to one form type, every field gets its own column, untruncated. */
   function exportCsv(rows: Submission[]) {
-    const head = ["record_id", "form", "project_number", "project", "division", "form_date", "submitted_by", "submitted_at", "status", "version", "revised_by", "revised_at", "summary"];
+    const head = ["record_id", "form", "project_number", "project", "division", "form_date", "submitted_by", "submitted_at_utc", "submitted_at_local", "status", "version", "revised_by", "revised_at", "summary"];
+    const kinds = new Set(rows.map((r) => r.templateId));
+    const one = kinds.size === 1 ? findTemplate([...kinds][0]) : undefined;
+    const fields = one ? eachField(one).map((x) => x.field).filter((f) => f.type !== "info" && f.type !== "photos" && f.type !== "files") : [];
+    const local = (iso: string) => new Date(iso).toLocaleString("en-US", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
     csvDownload(
       [
-        head,
+        [...head, ...fields.map((f) => f.label)],
         ...rows.map((s) => {
           const t = findTemplate(s.templateId);
-          return [s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, dir?.divisions.find((d) => d.id === s.divisionId)?.name ?? "", s.formDate, s.submittedByName, s.submittedAt, s.status, String(s.version), s.revisedByName ?? "", s.revisedAt ?? "", t ? summarize(t, s.values, lookups) : ""];
+          return [
+            s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, dir?.divisions.find((d) => d.id === s.divisionId)?.name ?? "", s.formDate, s.submittedByName, s.submittedAt, local(s.submittedAt), s.status, String(s.version), s.revisedByName ?? "", s.revisedAt ?? "",
+            t ? summarize(t, s.values, lookups, { full: true }) : "",
+            ...fields.map((f) => (t ? formatValueFull(t, f, s.values[f.id], s.values, lookups) : "")),
+          ];
         }),
       ],
-      `halvard-records-${ymd(new Date())}.csv`,
+      `halvard-records-${one ? `${one.id}-` : ""}${ymd(new Date())}.csv`,
     );
   }
 
-  /** Payroll: one row per person per daily report, with the hours reported. */
+  /** Payroll: one row per person per project per day, with the hours reported. Anyone on two jobs that day is flagged. */
   function exportHours(rows: Submission[]) {
-    const out = [["date", "project_number", "project", "employee_number", "employee", "hours", "record_id"]];
-    for (const s of rows.filter((r) => r.templateId === "daily-report").sort((a, b) => a.formDate.localeCompare(b.formDate))) {
+    const out = [["date", "project_number", "project", "employee_number", "employee", "hours", "record_id", "check"]];
+    const seen = new Set<string>();
+    const reports = rows.filter((r) => r.templateId === "daily-report").sort((a, b) => a.formDate.localeCompare(b.formDate) || a.submittedAt.localeCompare(b.submittedAt));
+    const jobsPerDay = new Map<string, Set<string>>();
+    for (const s of reports) for (const id of (s.values.crew as string[]) ?? []) {
+      const k = `${s.formDate}|${id}`;
+      jobsPerDay.set(k, (jobsPerDay.get(k) ?? new Set()).add(s.projectId));
+    }
+    for (const s of reports) {
       const hours = typeof s.values.crew_hours === "number" ? String(s.values.crew_hours) : "";
       for (const id of (s.values.crew as string[]) ?? []) {
+        const key = `${s.formDate}|${s.projectId}|${id}`;
+        if (seen.has(key)) continue; // a second report for the same job and day never doubles the hours
+        seen.add(key);
         const e = dir?.employees.find((x) => x.id === id);
-        out.push([s.formDate, s.context.project.number, s.context.project.name, e?.employeeNumber ?? "", employeeName(id), hours, s.id]);
+        const jobs = jobsPerDay.get(`${s.formDate}|${id}`)?.size ?? 1;
+        out.push([s.formDate, s.context.project.number, s.context.project.name, e?.employeeNumber ?? "", employeeName(id), hours, s.id, jobs > 1 ? `on ${jobs} jobs this day` : ""]);
       }
     }
     csvDownload(out, `halvard-crew-hours-${ymd(new Date())}.csv`);
@@ -238,7 +264,7 @@ function Records() {
       <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
           <Icon name="search" size={20} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-4" />
-          <input className="field pl-11" placeholder="Search records" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search records" type="search" />
+          <input className="field pl-11" placeholder="Search project, person or anything written" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search records" type="search" />
         </div>
         <div className="flex gap-2">
           <select className="field min-w-0 flex-1 sm:w-[300px] sm:flex-none" value={f.projectId} onChange={(e) => setF({ ...f, projectId: e.target.value })} aria-label="Project" data-testid="records-project">
@@ -282,10 +308,12 @@ function Records() {
         </div>
       )}
 
-      <div className="mt-8 lg:grid lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[320px_minmax(0,1fr)] xl:gap-12">
+      {/* The calendar sits beside the list only on very wide screens; below that it folds above the list so the
+          table gets the full width. */}
+      <div className="mt-8 2xl:grid 2xl:grid-cols-[320px_minmax(0,1fr)] 2xl:gap-12">
         {/* Calendar */}
-        <section aria-label="Calendar" className={cx(ranged && "hidden lg:block lg:opacity-40")}>
-          <div className="flex items-center justify-between gap-2">
+        <section aria-label="Calendar" className={cx("lg:flex lg:flex-wrap lg:items-center lg:gap-x-3 2xl:block", ranged && "hidden 2xl:block 2xl:opacity-40")}>
+          <div className="flex items-center justify-between gap-2 lg:justify-start 2xl:justify-between">
             <div className="flex items-center gap-1">
               <select className="field field-sm min-h-11 w-auto font-semibold" value={month.m} onChange={(e) => (setDay(null), setMonth({ ...month, m: +e.target.value }))} aria-label="Month">
                 {MONTHS.map((m, i) => (
@@ -305,17 +333,17 @@ function Records() {
               <IconButton icon="chev-r" label="Next month" onClick={() => shiftMonth(1)} />
             </div>
           </div>
-          <div className={cx(!calOpen && "hidden lg:block")}>
+          <div className={cx("lg:order-last lg:w-[420px] 2xl:w-auto", !calOpen && "hidden 2xl:block")}>
             <MonthGrid y={month.y} m={month.m} byDay={byDay} day={day} onDay={(d) => setDay(d === day ? null : d)} today={ymd(today)} />
           </div>
-          <button onClick={() => setCalOpen((o) => !o)} className="mt-2 flex h-11 w-full items-center justify-center gap-1.5 rounded-[12px] text-[14.5px] font-semibold text-ink-2 hover:bg-ink/[0.04] lg:hidden" aria-expanded={calOpen}>
+          <button onClick={() => setCalOpen((o) => !o)} className="mt-2 flex h-11 w-full items-center justify-center gap-1.5 rounded-[12px] text-[14.5px] font-semibold text-ink-2 hover:bg-ink/[0.04] lg:mt-0 lg:w-auto lg:justify-start lg:px-3 2xl:hidden" aria-expanded={calOpen}>
             <Icon name="calendar" size={18} /> {calOpen ? "Hide calendar" : day ? `${fmtDate(day)} · show calendar` : "Pick a day"}
           </button>
           {ranged && <p className="mt-3 text-[13.5px] text-ink-3">A date range is set, so the list shows the range instead of the calendar month.</p>}
         </section>
 
         {/* List */}
-        <section className="mt-6 min-w-0 lg:mt-0" aria-labelledby="list-h">
+        <section className="mt-6 min-w-0 2xl:mt-0" aria-labelledby="list-h">
           <div className="flex min-h-12 items-center justify-between gap-3 border-b border-hair pb-2">
             <div className="flex items-center gap-3">
               <RowCheck on={allChecked} onChange={() => setSelected(allChecked ? new Set() : new Set(list?.map((r) => r.id)))} label="Select all shown" />
@@ -367,8 +395,8 @@ function Records() {
                   <col className="w-11" />
                   <col className="w-[68px]" />
                   <col />
-                  <col className="w-[34%]" />
-                  <col className="w-[150px]" />
+                  <col className="w-[30%]" />
+                  <col className="w-[190px]" />
                   <col className="w-12" />
                 </colgroup>
                 <thead>
@@ -386,7 +414,7 @@ function Records() {
                     const t = findTemplate(r.templateId);
                     const on = selected.has(r.id);
                     return (
-                      <tr key={r.id} className={cx("group h-[60px] cursor-pointer hover:bg-surface", on && "bg-surface")} onClick={() => router.push(`/forms/view/?id=${r.id}`)}>
+                      <tr key={r.id} className={cx("group h-[64px] cursor-pointer hover:bg-surface [&>td]:py-2", on && "bg-surface")} onClick={() => router.push(`/forms/view/?id=${r.id}`)}>
                         <td onClick={(e) => e.stopPropagation()}>
                           <RowCheck on={on} onChange={() => toggle(r.id)} label={`Select ${t?.name} ${r.formDate}`} />
                         </td>
@@ -395,7 +423,7 @@ function Records() {
                           <Link href={`/forms/view/?id=${r.id}`} className="block truncate font-semibold" onClick={(e) => e.stopPropagation()}>
                             {t?.name}
                           </Link>
-                          <span className="block truncate text-[13px] text-ink-3">{t ? summarize(t, r.values, lookups) : ""}</span>
+                          <span className="line-clamp-2 text-[13px] leading-snug text-ink-3">{t ? summarize(t, r.values, lookups) : ""}</span>
                         </td>
                         <td className="pr-4">
                           <span className="block truncate">
@@ -430,7 +458,12 @@ function Records() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="truncate text-[16px] font-semibold">{t?.name}</span>
-                            {r.status === "needs_signatures" && <span className="h-2 w-2 shrink-0 rounded-full bg-warn" aria-label="Needs signatures" />}
+                            {r.status === "needs_signatures" && (
+                              <span className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-semibold text-warn">
+                                <span className="h-2 w-2 rounded-full bg-warn" aria-hidden="true" />
+                                Signatures
+                              </span>
+                            )}
                           </div>
                           <div className="truncate text-[13.5px] text-ink-3">
                             <span className="tnum">{fmtDate(r.formDate)}</span> · <span className="font-mono text-[12.5px]">{r.context.project.number}</span> · {r.submittedByName}
@@ -600,12 +633,11 @@ function RowCheck({ on, onChange, label }: { on: boolean; onChange: () => void; 
 
 function FilterPill({ children, onClear }: { children: React.ReactNode; onClear: () => void }) {
   return (
-    <span className="inline-flex h-9 items-center gap-1 rounded-full bg-ink/[0.06] pr-1 pl-3 text-[14px] font-medium">
+    <button onClick={onClear} className="press inline-flex h-11 items-center gap-1.5 rounded-full bg-ink/[0.06] pr-3 pl-3.5 text-[14px] font-medium hover:bg-ink/[0.09]">
       {children}
-      <button onClick={onClear} aria-label="Remove filter" className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-ink/[0.08]">
-        <Icon name="close" size={15} />
-      </button>
-    </span>
+      <Icon name="close" size={15} className="text-ink-3" />
+      <span className="sr-only">(remove filter)</span>
+    </button>
   );
 }
 
