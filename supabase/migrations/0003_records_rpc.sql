@@ -1,0 +1,301 @@
+-- Writing records. Clients never insert or update submissions directly; they call these functions,
+-- which run as the table owner after checking the caller. Every call is idempotent on its key, so the
+-- device outbox can retry after a lost response without creating a duplicate.
+--
+-- Errors use PostgREST's PTxxx codes so the HTTP status is meaningful to the client:
+--   PT401 not signed in · PT403 not allowed · PT404 not found · PT409 stale revision · PT422 incomplete
+
+/* ---------- template helpers (the same rules as src/lib/forms/engine.ts) ---------- */
+
+create or replace function public.form_slot_status(def jsonb, sigs jsonb) returns text
+language sql immutable as $$
+  select case when exists (
+    select 1 from jsonb_array_elements(coalesce(def -> 'signatures', '[]')) slot
+    where coalesce((slot ->> 'required')::boolean, false)
+      and not exists (
+        select 1 from jsonb_array_elements(coalesce(sigs, '[]')) s
+        where s ->> 'slot' = slot ->> 'id' and coalesce((s ->> 'valid')::boolean, false)
+      )
+  ) then 'needs_signatures' else 'complete' end
+$$;
+
+create or replace function public.form_condition_met(cond jsonb, vals jsonb) returns boolean
+language plpgsql immutable as $$
+declare v jsonb;
+begin
+  if cond is null or cond = 'null'::jsonb then return true; end if;
+  v := vals -> (cond ->> 'field');
+  if cond ? 'equals' then return coalesce(v = cond -> 'equals', false); end if;
+  if cond ? 'in' then return coalesce(cond -> 'in' @> jsonb_build_array(v), false); end if;
+  if cond ? 'truthy' then
+    return v is not null and v not in ('null'::jsonb, 'false'::jsonb, '""'::jsonb, '[]'::jsonb, '0'::jsonb, '{}'::jsonb);
+  end if;
+  return true;
+end $$;
+
+create or replace function public.form_value_empty(field jsonb, v jsonb) returns boolean
+language plpgsql immutable as $$
+begin
+  if v is null or v = 'null'::jsonb then return true; end if;
+  case jsonb_typeof(v)
+    when 'string' then return btrim(v #>> '{}') = '';
+    when 'array'  then return jsonb_array_length(v) = 0;
+    when 'object' then
+      if field ->> 'type' = 'checklist' then
+        return not exists (select 1 from jsonb_each(v) e where coalesce(e.value ->> 'r', '') <> '');
+      end if;
+      return v = '{}'::jsonb;
+    else return false;
+  end case;
+end $$;
+
+/** Required, visible input fields that are empty. The client runs the full engine; this is the server's backstop. */
+create or replace function public.form_missing_required(def jsonb, vals jsonb) returns text[]
+language sql immutable as $$
+  select coalesce(array_agg(f ->> 'id'), '{}')
+  from jsonb_array_elements(coalesce(def -> 'sections', '[]')) sec,
+       jsonb_array_elements(coalesce(sec -> 'fields', '[]')) f
+  where coalesce((f ->> 'required')::boolean, false)
+    and f ->> 'type' not in ('info', 'computed')
+    and public.form_condition_met(f -> 'showIf', vals)
+    and public.form_value_empty(f, vals -> (f ->> 'id'))
+$$;
+
+/** Section ids whose input values differ between two versions. */
+create or replace function public.form_changed_sections(def jsonb, before jsonb, after jsonb) returns text[]
+language sql immutable as $$
+  select coalesce(array_agg(distinct sec ->> 'id'), '{}')
+  from jsonb_array_elements(coalesce(def -> 'sections', '[]')) sec,
+       jsonb_array_elements(coalesce(sec -> 'fields', '[]')) f
+  where f ->> 'type' not in ('info', 'computed')
+    and coalesce(before -> (f ->> 'id'), 'null'::jsonb) is distinct from coalesce(after -> (f ->> 'id'), 'null'::jsonb)
+    and not (public.form_value_empty(f, before -> (f ->> 'id')) and public.form_value_empty(f, after -> (f ->> 'id')))
+$$;
+
+/** Void every valid signature whose slot attests to a changed section. Returns the new array and the voided ids. */
+create or replace function public.form_void_signatures(def jsonb, sigs jsonb, touched text[], by_id text, at timestamptz,
+                                                       out signatures jsonb, out voided text[])
+language plpgsql immutable as $$
+declare
+  s jsonb;
+  slot jsonb;
+  hit boolean;
+begin
+  signatures := '[]'::jsonb;
+  voided := '{}';
+  for s in select * from jsonb_array_elements(coalesce(sigs, '[]')) loop
+    hit := false;
+    if coalesce((s ->> 'valid')::boolean, false) and cardinality(touched) > 0 then
+      select x into slot from jsonb_array_elements(def -> 'signatures') x where x ->> 'id' = s ->> 'slot';
+      if slot is not null then
+        hit := (slot -> 'covers' = '"all"'::jsonb)
+            or exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(slot -> 'covers') = 'array' then slot -> 'covers' else '[]' end) c
+                       where c = any (touched));
+      end if;
+    end if;
+    if hit then
+      s := s || jsonb_build_object('valid', false, 'invalidatedAt', to_jsonb(at), 'invalidatedBy', by_id,
+                                   'invalidatedReason', 'Signed information changed');
+      voided := voided || (s ->> 'id');
+    end if;
+    signatures := signatures || jsonb_build_array(s);
+  end loop;
+end $$;
+
+create or replace function public.template_definition(t_id text, t_version integer) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select definition from public.form_templates where id = t_id and version = t_version
+$$;
+
+/* ---------- submit ---------- */
+
+create or replace function public.submit_form(payload jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  me     public.employees;
+  sub    jsonb := payload -> 'submission';
+  key    text := payload ->> 'idempotencyKey';
+  pr     public.projects;
+  tpl    public.form_templates;
+  existing text;
+  missing text[];
+  new_id text;
+  st     text;
+begin
+  select * into me from public.employees where id = public.current_employee_id();
+  if not found then raise exception 'Not signed in' using errcode = 'PT401'; end if;
+  if key is null or key = '' then raise exception 'Missing idempotency key' using errcode = 'PT422'; end if;
+
+  -- Already applied? Return the same record.
+  select server_id into existing from public.sync_receipts where idempotency_key = key;
+  if found then return jsonb_build_object('id', existing, 'duplicate', true); end if;
+
+  if sub ->> 'submittedBy' is distinct from me.id then
+    raise exception 'Signed in as someone else' using errcode = 'PT403';
+  end if;
+  select * into pr from public.projects where id = sub ->> 'projectId';
+  if not found then raise exception 'Project not found' using errcode = 'PT404'; end if;
+  if pr.status = 'closed' then raise exception 'Project is closed' using errcode = 'PT403'; end if;
+  if not public.can_access_project(pr.id) then
+    raise exception 'You are not assigned to this project' using errcode = 'PT403';
+  end if;
+  select * into tpl from public.form_templates where id = sub ->> 'templateId' and version = (sub ->> 'templateVersion')::int;
+  if not found then raise exception 'Unknown form type' using errcode = 'PT422'; end if;
+
+  missing := public.form_missing_required(tpl.definition, sub -> 'values');
+  if cardinality(missing) > 0 then
+    raise exception 'Form is incomplete: %', array_to_string(missing, ', ') using errcode = 'PT422';
+  end if;
+  st := public.form_slot_status(tpl.definition, sub -> 'signatures');
+  if st <> 'complete' then raise exception 'Form is missing required signatures' using errcode = 'PT422'; end if;
+
+  insert into public.submissions (
+    id, idempotency_key, template_id, template_version, template_name, project_id, division_id,
+    submitted_by, submitted_by_name, form_date, started_at, "values", signatures, attachments, context, status
+  ) values (
+    sub ->> 'id', key, tpl.id, tpl.version, tpl.name, pr.id, pr.division_id,
+    me.id, me.first_name || ' ' || me.last_name, (sub ->> 'formDate')::date, (sub ->> 'startedAt')::timestamptz,
+    coalesce(sub -> 'values', '{}'), coalesce(sub -> 'signatures', '[]'), coalesce(sub -> 'attachments', '[]'),
+    sub -> 'context', st
+  )
+  on conflict (idempotency_key) do nothing
+  returning id into new_id;
+
+  if new_id is null then -- a concurrent retry won the race
+    select id into existing from public.submissions where idempotency_key = key;
+    return jsonb_build_object('id', existing, 'duplicate', true);
+  end if;
+
+  insert into public.submission_versions (id, submission_id, version, "values", signatures, attachments,
+                                          edited_by, edited_by_name, reason)
+  select new_id || '-v1', s.id, 1, s."values", s.signatures, s.attachments, me.id, s.submitted_by_name, 'Original submission'
+  from public.submissions s where s.id = new_id;
+
+  update public.submission_media m set submission_id = new_id
+  where m.uploaded_by = me.id and m.submission_id is null
+    and m.id in (select jsonb_array_elements(coalesce(sub -> 'attachments', '[]')) ->> 'id');
+
+  insert into public.sync_receipts (idempotency_key, kind, server_id, employee_id) values (key, 'submission', new_id, me.id);
+  return jsonb_build_object('id', new_id, 'duplicate', false);
+end $$;
+
+/* ---------- revise ---------- */
+
+create or replace function public.revise_submission(payload jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  me      public.employees;
+  key     text := payload ->> 'idempotencyKey';
+  cur     public.submissions;
+  def     jsonb;
+  existing text;
+  touched text[];
+  voided  text[];
+  sigs    jsonb;
+  added   jsonb;
+  ver     integer;
+  now_ts  timestamptz := now();
+  me_name text;
+begin
+  select * into me from public.employees where id = public.current_employee_id();
+  if not found then raise exception 'Not signed in' using errcode = 'PT401'; end if;
+  me_name := me.first_name || ' ' || me.last_name;
+
+  select server_id into existing from public.sync_receipts where idempotency_key = key;
+  if found then return jsonb_build_object('id', existing, 'duplicate', true); end if;
+
+  select * into cur from public.submissions where id = payload ->> 'submissionId' for update;
+  if not found or not public.can_see_submission(cur.project_id, cur.submitted_by) then
+    raise exception 'Form not found' using errcode = 'PT404';
+  end if;
+  if cur.version <> (payload ->> 'baseVersion')::int then
+    raise exception '% revised this form after you opened it. Reopen it and try again.',
+      coalesce(cur.revised_by_name, 'Someone') using errcode = 'PT409';
+  end if;
+
+  def := public.template_definition(cur.template_id, cur.template_version);
+  -- The server decides which signatures the change voids; it doesn't trust the client's copy.
+  touched := public.form_changed_sections(def, cur."values", payload -> 'values');
+  select v.signatures, v.voided into sigs, voided
+  from public.form_void_signatures(def, cur.signatures, touched, me.id, now_ts) v;
+
+  select coalesce(jsonb_agg(s), '[]') into added
+  from jsonb_array_elements(coalesce(payload -> 'signatures', '[]')) s
+  where coalesce((s ->> 'valid')::boolean, false)
+    and not exists (select 1 from jsonb_array_elements(sigs) k where k ->> 'id' = s ->> 'id');
+  sigs := sigs || added;
+  ver := cur.version + 1;
+
+  update public.submissions set
+    "values" = payload -> 'values',
+    attachments = coalesce(payload -> 'attachments', '[]'),
+    signatures = sigs,
+    status = public.form_slot_status(def, sigs),
+    version = ver,
+    revised_at = now_ts,
+    revised_by = me.id,
+    revised_by_name = me_name
+  where id = cur.id;
+
+  insert into public.submission_versions (id, submission_id, version, "values", signatures, attachments,
+                                          edited_by, edited_by_name, edited_at, reason, changes, invalidated_signature_ids)
+  values (cur.id || '-v' || ver, cur.id, ver, payload -> 'values', sigs, coalesce(payload -> 'attachments', '[]'),
+          me.id, me_name, now_ts, coalesce(nullif(payload ->> 'reason', ''), 'Revised'),
+          coalesce(payload -> 'changes', '[]'), voided);
+
+  update public.submission_media m set submission_id = cur.id
+  where m.uploaded_by = me.id and m.submission_id is null
+    and m.id in (select jsonb_array_elements(coalesce(payload -> 'attachments', '[]')) ->> 'id');
+
+  insert into public.sync_receipts (idempotency_key, kind, server_id, employee_id) values (key, 'revision', cur.id, me.id);
+  return jsonb_build_object('id', cur.id, 'duplicate', false, 'version', ver, 'voided', to_jsonb(voided));
+end $$;
+
+/* ---------- sign later (re-signing, a supervisor signing) ---------- */
+
+create or replace function public.add_signatures(payload jsonb) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  me      public.employees;
+  key     text := payload ->> 'idempotencyKey';
+  cur     public.submissions;
+  def     jsonb;
+  existing text;
+  added   jsonb;
+  sigs    jsonb;
+  ver     integer;
+  me_name text;
+begin
+  select * into me from public.employees where id = public.current_employee_id();
+  if not found then raise exception 'Not signed in' using errcode = 'PT401'; end if;
+  me_name := me.first_name || ' ' || me.last_name;
+
+  select server_id into existing from public.sync_receipts where idempotency_key = key;
+  if found then return jsonb_build_object('id', existing, 'duplicate', true); end if;
+
+  select * into cur from public.submissions where id = payload ->> 'submissionId' for update;
+  if not found or not public.can_see_submission(cur.project_id, cur.submitted_by) then
+    raise exception 'Form not found' using errcode = 'PT404';
+  end if;
+  def := public.template_definition(cur.template_id, cur.template_version);
+
+  select coalesce(jsonb_agg(s), '[]') into added
+  from jsonb_array_elements(coalesce(payload -> 'signatures', '[]')) s
+  where not exists (select 1 from jsonb_array_elements(cur.signatures) k where k ->> 'id' = s ->> 'id');
+  sigs := cur.signatures || added;
+  ver := cur.version + 1;
+
+  update public.submissions set signatures = sigs, status = public.form_slot_status(def, sigs), version = ver
+  where id = cur.id;
+
+  insert into public.submission_versions (id, submission_id, version, "values", signatures, attachments,
+                                          edited_by, edited_by_name, reason)
+  values (cur.id || '-v' || ver, cur.id, ver, cur."values", sigs, cur.attachments, me.id, me_name,
+          'Signed by ' || coalesce((select string_agg(s ->> 'signerName', ', ') from jsonb_array_elements(added) s), me_name));
+
+  insert into public.sync_receipts (idempotency_key, kind, server_id, employee_id) values (key, 'signature', cur.id, me.id);
+  return jsonb_build_object('id', cur.id, 'duplicate', false, 'version', ver);
+end $$;
+
+revoke execute on function public.submit_form(jsonb), public.revise_submission(jsonb), public.add_signatures(jsonb) from public, anon;
+grant execute on function public.submit_form(jsonb), public.revise_submission(jsonb), public.add_signatures(jsonb) to authenticated;
