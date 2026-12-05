@@ -1,0 +1,121 @@
+// Starting, saving and submitting drafts. Drafts live on the device until they sync.
+
+import { initialValues, pruneHidden } from "../forms/engine";
+import { getTemplate } from "../forms/templates";
+import type { Draft, Employee, FormContext, Project, Submission } from "../data/types";
+import type { RevisionPayload, SubmissionPayload } from "../data/adapter";
+import { drafts } from "../device/db";
+import { uuid, type SyncEngine } from "../sync/engine";
+
+export function projectContext(p: Project, employees: Employee[]): FormContext["project"] {
+  const name = (id: string | null) => {
+    const e = employees.find((x) => x.id === id);
+    return e ? `${e.firstName} ${e.lastName}` : "—";
+  };
+  return {
+    id: p.id,
+    number: p.number,
+    name: p.name,
+    address: `${p.address.line1}, ${p.address.city}, ${p.address.state} ${p.address.zip}`,
+    divisionId: p.divisionId,
+    superintendent: name(p.superintendentId),
+    pm: name(p.pmId),
+  };
+}
+
+export async function startDraft(templateId: string, project: Project, me: Employee, employees: Employee[]): Promise<Draft> {
+  const template = getTemplate(templateId);
+  const now = new Date();
+  const active = new Set(employees.filter((e) => e.active).map((e) => e.id));
+  const assigned = project.personnelIds.filter((id) => active.has(id) && employees.find((e) => e.id === id)?.roles.some((r) => r === "employee" || r === "foreman"));
+  const draft: Draft = {
+    id: uuid(),
+    templateId,
+    projectId: project.id,
+    values: initialValues(template, { assignedPersonnel: assigned, now }),
+    signatures: [],
+    attachments: [],
+    context: {
+      employee: { id: me.id, name: `${me.firstName} ${me.lastName}`, number: me.employeeNumber, title: me.title },
+      project: projectContext(project, employees),
+      startedAt: now.toISOString(),
+      gps: null,
+      weather: null,
+    },
+    startedAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    state: "editing",
+  };
+  await drafts.put(draft);
+  return draft;
+}
+
+export async function startRevision(s: Submission): Promise<Draft> {
+  const existing = (await drafts.list()).find((d) => d.revisionOf?.submissionId === s.id && d.state === "editing");
+  if (existing) return existing;
+  const draft: Draft = {
+    id: uuid(),
+    templateId: s.templateId,
+    projectId: s.projectId,
+    values: structuredClone(s.values),
+    signatures: structuredClone(s.signatures),
+    attachments: structuredClone(s.attachments),
+    context: s.context,
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    state: "editing",
+    revisionOf: { submissionId: s.id, baseVersion: s.version },
+  };
+  await drafts.put(draft);
+  return draft;
+}
+
+function localDate(iso: string) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Move a finished draft into the outbox. The idempotency key is the draft id, so a double tap can't submit twice. */
+export async function submitDraft(draft: Draft, engine: SyncEngine, reason?: string) {
+  const template = getTemplate(draft.templateId);
+  const values = pruneHidden(template, draft.values);
+  const mediaIds = draft.attachments.map((a) => a.id);
+  const label = `${template.name} · ${draft.context.project.number}`;
+  await drafts.put({ ...draft, values, state: "queued", updatedAt: new Date().toISOString() });
+
+  if (draft.revisionOf) {
+    const payload: RevisionPayload = {
+      submissionId: draft.revisionOf.submissionId,
+      baseVersion: draft.revisionOf.baseVersion,
+      values,
+      signatures: draft.signatures,
+      attachments: draft.attachments,
+      reason: reason?.trim() || "Revised",
+      editedBy: draft.context.employee.id,
+      editedByName: draft.context.employee.name,
+      mediaIds,
+    };
+    return engine.enqueue({ kind: "revision", refId: draft.id, label, projectId: draft.projectId, payload, idempotencyKey: `rev-${draft.id}` });
+  }
+
+  const payload: SubmissionPayload = {
+    submission: {
+      id: `sub-${draft.id}`,
+      idempotencyKey: draft.id,
+      templateId: template.id,
+      templateVersion: template.version,
+      projectId: draft.projectId,
+      divisionId: draft.context.project.divisionId,
+      submittedBy: draft.context.employee.id,
+      submittedByName: draft.context.employee.name,
+      formDate: localDate(draft.startedAt),
+      startedAt: draft.startedAt,
+      values,
+      signatures: draft.signatures,
+      attachments: draft.attachments,
+      context: draft.context,
+    },
+    mediaIds,
+  };
+  return engine.enqueue({ kind: "submission", refId: draft.id, label, projectId: draft.projectId, payload, idempotencyKey: draft.id, id: `ob-${draft.id}` });
+}
