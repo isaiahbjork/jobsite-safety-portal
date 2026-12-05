@@ -147,7 +147,7 @@ export function SignatureImage({ sig, className }: { sig: Pick<Signature, "image
   if (sig.image) return <img src={sig.image} alt={`Signature of ${sig.signerName}`} className={cx("h-14 w-auto max-w-full object-contain", !sig.valid && "opacity-35", className)} />;
   return (
     <span
-      className={cx("inline-block font-[cursive] text-[26px] leading-[56px] italic tracking-[-0.01em] text-ink", !sig.valid && "opacity-35", className)}
+      className={cx("inline-block whitespace-nowrap font-[cursive] text-[22px] leading-[56px] italic tracking-[-0.01em] text-ink", !sig.valid && "opacity-35", className)}
       style={{ fontFamily: '"Snell Roundhand", "Segoe Script", "Brush Script MT", cursive' }}
       aria-label={`Signature of ${sig.signerName}`}
     >

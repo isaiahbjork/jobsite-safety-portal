@@ -163,21 +163,21 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
     mono: await doc.embedFont(StandardFonts.Courier),
     ital: await doc.embedFont(StandardFonts.HelveticaOblique),
   };
-  const w = new Writer(doc, f, `${template.name} - ${s.context.project.number} - ${s.formDate} - record ${s.id}`);
+  const w = new Writer(doc, f, `${template.name} · ${s.context.project.number} · ${s.formDate} · record ${s.id}`);
 
   // Header
   w.page.drawRectangle({ x: M, y: PAGE.h - M - 22, width: 22, height: 22, color: INK });
   w.page.drawRectangle({ x: M + 4, y: PAGE.h - M - 13.5, width: 14, height: 5, color: ACCENT });
   w.page.drawText(clean(opts.company.toUpperCase()), { x: M + 32, y: PAGE.h - M - 15, size: 9, font: f.bold, color: INK });
-  const idText = `${template.code} - ${s.id}`;
+  const idText = `${template.code} · ${s.id}`;
   w.page.drawText(clean(idText), { x: PAGE.w - M - f.mono.widthOfTextAtSize(idText, 8.5), y: PAGE.h - M - 15, size: 8.5, font: f.mono, color: INK3 });
   w.y = PAGE.h - M - 44;
   w.text(template.name, { size: 22, font: f.bold, lh: 26 });
-  w.text(`${s.context.project.number} ${s.context.project.name}  -  ${s.context.project.address}`, { size: 10.5, color: INK3 });
+  w.text(`${s.context.project.number} ${s.context.project.name} · ${s.context.project.address}`, { size: 10.5, color: INK3 });
   const status =
     s.status === "complete" && !opts.version ? "Complete" : signatures.some((x) => !x.valid) || s.status === "needs_signatures" ? "Needs signatures" : "Complete";
   w.y -= 4;
-  w.text(`Version ${version}${opts.version ? " (prior version)" : ""}  -  ${status}`, { size: 9.5, font: f.bold, color: status === "Complete" ? OK : BAD });
+  w.text(`Version ${version}${opts.version ? " (prior version)" : ""} · ${status}`, { size: 9.5, font: f.bold, color: status === "Complete" ? OK : BAD });
   w.rule(INK, 10);
 
   // System context
@@ -189,7 +189,7 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
   w.row("Submitted", fmt(s.submittedAt));
   w.row("Form date", new Date(`${s.formDate}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }));
   if (c.gps) w.row("Location", `${c.gps.lat.toFixed(5)}, ${c.gps.lng.toFixed(5)}${c.gps.source === "device" ? (c.gps.accuracyM ? ` (+/-${c.gps.accuracyM} m)` : "") : " (project address)"}`);
-  if (c.weather) w.row("Weather", c.weather.tempF === null ? c.weather.description : `${c.weather.tempF} F, ${c.weather.description}${c.weather.windMph !== null ? `, wind ${c.weather.windMph} mph` : ""}${c.weather.humidity !== null ? `, ${c.weather.humidity}% humidity` : ""}`);
+  if (c.weather) w.row("Weather", c.weather.tempF === null ? c.weather.description : `${c.weather.tempF}°F, ${c.weather.description}${c.weather.windMph !== null ? `, wind ${c.weather.windMph} mph` : ""}${c.weather.humidity !== null ? `, ${c.weather.humidity}% humidity` : ""}`);
   w.row("Superintendent / PM", `${c.project.superintendent} / ${c.project.pm}`);
   if (s.revisedAt) w.row("Last revised", `${fmt(s.revisedAt)} by ${s.revisedByName}`);
 
@@ -335,7 +335,7 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
       w.page.drawLine({ start: { x: M, y: top - 46 }, end: { x: M + 160, y: top - 46 }, thickness: 0.5, color: HAIR });
       const tx = M + 180;
       w.page.drawText(clean(sig.signerName), { x: tx, y: top - 14, size: 10, font: f.bold, color: sig.valid ? INK : INK3 });
-      w.page.drawText(clean(`${sig.signerRole} - signed ${fmt(sig.signedAt)}`), { x: tx, y: top - 27, size: 8.5, font: f.reg, color: INK3 });
+      w.page.drawText(clean(`${sig.signerRole} · signed ${fmt(sig.signedAt)}`), { x: tx, y: top - 27, size: 8.5, font: f.reg, color: INK3 });
       if (!sig.valid) {
         const nameW = f.bold.widthOfTextAtSize(clean(sig.signerName), 10);
         w.page.drawLine({ start: { x: tx, y: top - 10.5 }, end: { x: tx + nameW, y: top - 10.5 }, thickness: 0.8, color: BAD });
@@ -362,7 +362,7 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
 
   // Footer on every page.
   const pages = doc.getPages();
-  const generated = `Generated ${fmt(new Date().toISOString())}  -  version ${version}  -  submitted timestamps are set by the system and cannot be edited`;
+  const generated = `Generated ${fmt(new Date().toISOString())} · version ${version} · submitted timestamps are set by the system and cannot be edited`;
   pages.forEach((p, i) => {
     p.drawLine({ start: { x: M, y: 34 }, end: { x: PAGE.w - M, y: 34 }, thickness: 0.5, color: HAIR });
     p.drawText(clean(generated), { x: M, y: 22, size: 7, font: f.reg, color: INK3 });
