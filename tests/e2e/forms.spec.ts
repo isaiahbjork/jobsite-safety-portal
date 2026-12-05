@@ -20,6 +20,10 @@ test("toolbox talk: topic, crew, multi-signer signatures, autosave, submit, PDF"
   await page.getByRole("dialog").getByRole("button").nth(1).click();
   await page.getByLabel("Length of talk").fill("15");
 
+  // A photo is compressed and kept on the phone (bytes, not a Blob, so Safari can store it).
+  await page.getByTestId("file-photos").setInputFiles("tests/e2e/fixtures/site.jpg");
+  await expect(page.getByText(/Compressed on this phone/)).toBeVisible();
+
   // Autosave survives a reload.
   await expect(page.getByTestId("autosave")).toContainText("Saved on this phone");
   await page.reload();

@@ -85,7 +85,7 @@ supabase/
   tests/             RLS tests that run the real migrations on PGlite
 tests/
   unit/              form engine, sync engine
-  e2e/               Playwright at 390 and 1440
+  e2e/               Playwright at 390, 1440 and on iPhone WebKit
 ```
 
 - **Next.js 16 (App Router, TypeScript), static export, Tailwind 4**, hosted on GitHub Pages under
@@ -151,16 +151,17 @@ even from the table owner. Details and setup: [docs/SUPABASE.md](docs/SUPABASE.m
 ```bash
 npm install
 npm run typecheck
-npm run test:unit     # form engine + sync engine (41 tests)
+npm run test:unit     # form engine, sync engine, photo storage (43 tests)
 npm run test:rls      # migrations on PGlite: RLS, idempotency, locked fields, template seed (31 tests)
 npm run build         # static export + service worker
-npm run test:e2e      # Playwright, 390 and 1440 (20 tests)
+npm run test:e2e      # Playwright: Chromium 390 and 1440, WebKit iPhone 13 (30 runs)
 ```
 
 End-to-end tests cover sign-in and password reset, role tiles, private drafts on a shared phone, a toolbox talk
-with topic, autosave across reload, pass-the-phone crew signatures and PDF download, a near miss submitted offline
-and synced exactly once, the records calendar, filters, bulk ZIP and filters kept after Back, and a revision that
-voids a signature. CI runs typecheck, unit and RLS tests on every push; the Pages workflow builds, runs the
+with topic, a compressed photo, autosave across reload, pass-the-phone crew signatures and PDF download, a near
+miss submitted offline and synced exactly once (Chromium; Playwright's WebKit offline mode also blocks the service
+worker), the records calendar, filters, bulk ZIP and filters kept after Back, and a revision that voids a signature
+and is signed again. CI runs typecheck, unit and RLS tests on every push; the Pages workflow builds, runs the
 Playwright suite and deploys.
 
 ## Running it

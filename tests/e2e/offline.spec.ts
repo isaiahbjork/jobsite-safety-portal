@@ -1,7 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { sign, signInAs, swReady } from "./helpers";
 
-test("offline: a near miss saves on the phone, then syncs once with no duplicate", async ({ page, context }) => {
+test("offline: a near miss saves on the phone, then syncs once with no duplicate", async ({ page, context, browserName }) => {
+  // Playwright's WebKit offline mode also fails requests the service worker would answer, which
+  // real Safari doesn't do, so this runs on Chromium; the iPhone run covers forms and records.
+  test.skip(browserName === "webkit", "WebKit offline emulation bypasses the service worker");
   await signInAs(page, "employee");
   await page.goto("forms/?cat=incident");
   await page.getByTestId("start-near-miss").click();

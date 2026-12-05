@@ -5,6 +5,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type { Draft } from "../data/types";
 import type { OutboxItem, OutboxStore } from "../sync/engine";
+import { packBlob, unpackBlob, type PackedBlob } from "../idb-blob";
 
 export interface StoredBlob {
   id: string;
@@ -20,7 +21,7 @@ export interface StoredBlob {
 interface DeviceSchema extends DBSchema {
   drafts: { key: string; value: Draft; indexes: { byUpdated: string } };
   outbox: { key: string; value: OutboxItem; indexes: { byRef: string } };
-  blobs: { key: string; value: StoredBlob };
+  blobs: { key: string; value: Omit<StoredBlob, "blob"> & { blob: Blob | PackedBlob } };
   kv: { key: string; value: unknown };
 }
 
@@ -67,10 +68,13 @@ export const drafts = {
 
 export const blobs = {
   async put(b: StoredBlob) {
-    await (await deviceDb()).put("blobs", b);
+    const packed = await packBlob(b.blob); // before the transaction opens
+    await (await deviceDb()).put("blobs", { ...b, blob: packed });
   },
-  async get(id: string) {
-    return (await deviceDb()).get("blobs", id);
+  async get(id: string): Promise<StoredBlob | undefined> {
+    const r = await (await deviceDb()).get("blobs", id);
+    const blob = unpackBlob(r?.blob);
+    return r && blob ? { ...r, blob } : undefined;
   },
   async delete(id: string) {
     await (await deviceDb()).delete("blobs", id);

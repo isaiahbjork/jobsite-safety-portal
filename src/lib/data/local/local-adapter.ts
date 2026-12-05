@@ -7,6 +7,7 @@ import { findTemplate } from "../../forms/templates";
 import { NetworkError, RejectedError, type OutboxItem, type PushResult } from "../../sync/engine";
 import type { DataAdapter, Directory, MediaSource, ResetEmail, RevisionPayload, SignaturePayload, SubmissionPayload } from "../adapter";
 import { kv } from "../../device/db";
+import { packBlob, unpackBlob } from "../../idb-blob";
 import { COMPANY, DIVISIONS, EMPLOYEES, PROJECTS, TEST_PASSWORD, TOPICS } from "../seed-directory";
 import { generateRecords } from "../seed-records";
 import LIBRARY from "../library.json";
@@ -301,10 +302,11 @@ export class LocalAdapter implements DataAdapter {
 
   async uploadDocument(meta: Parameters<DataAdapter["uploadDocument"]>[0], file: File) {
     const me = await this.requireTile("library_admin");
+    const packed = await packBlob(file);
     const db = await this.db();
     const id = `doc-${crypto.randomUUID().slice(0, 8)}`;
     const key = `${id}-v1`;
-    await db.put("docBlobs", file, key);
+    await db.put("docBlobs", packed, key);
     const doc: LibraryDocument = {
       ...meta,
       id,
@@ -328,7 +330,7 @@ export class LocalAdapter implements DataAdapter {
     if (!doc) throw new Error("Document not found");
     const version = doc.version + 1;
     const key = `${id}-v${version}`;
-    await db.put("docBlobs", file, key);
+    await db.put("docBlobs", await packBlob(file), key);
     const next: LibraryDocument = {
       ...doc,
       fileName: file.name,
@@ -368,7 +370,7 @@ export class LocalAdapter implements DataAdapter {
       if (!res.ok) throw new Error("Couldn’t download the file");
       return res.blob();
     }
-    const blob = await (await this.db()).get("docBlobs", doc.source.key);
+    const blob = unpackBlob(await (await this.db()).get("docBlobs", doc.source.key));
     if (!blob) throw new Error("File missing");
     return blob;
   }
@@ -429,7 +431,7 @@ export class LocalAdapter implements DataAdapter {
 
   async mediaBlob(id: string) {
     const m = await (await this.db()).get("media", id);
-    return m?.blob ?? null;
+    return unpackBlob(m?.blob);
   }
 
   /* ---------- sync ---------- */
@@ -440,7 +442,7 @@ export class LocalAdapter implements DataAdapter {
       if (await db.get("media", id)) continue; // already uploaded on an earlier attempt
       const blob = await media.get(id);
       if (!blob) continue;
-      await db.put("media", { id, blob, name: id, mimeType: blob.type });
+      await db.put("media", { id, blob: await packBlob(blob), name: id, mimeType: blob.type });
     }
   }
 

@@ -35,11 +35,11 @@ Drafts and the outbox belong to the signed-in person, so a shared phone is safe.
 ## Testing
 
 - Unit tests (Vitest) for the form engine and the sync engine, including lost responses, ordering, backoff and
-  restarts (41).
+  restarts (43).
 - Database tests that run the real migrations on an in-memory Postgres (PGlite) and check access as each role,
   idempotent submits, stale revisions and locked fields (31).
-- End-to-end tests (Playwright) at phone and desktop widths: sign-in and reset, role access, filling and signing,
-  autosave, offline submit then sync with no duplicate, records filters, bulk ZIP and revisions (20).
+- End-to-end tests (Playwright) on Chromium at phone and desktop widths and on WebKit as an iPhone: sign-in and reset, role access, filling and signing,
+  autosave, offline submit then sync with no duplicate, records filters, bulk ZIP, revisions and re-signing (30 runs).
 - All of it runs in GitHub Actions on every push; deploys only happen after the end-to-end suite passes.
 - Before go-live: a two-week pilot on two jobs with real crews, on the phones they actually carry.
 

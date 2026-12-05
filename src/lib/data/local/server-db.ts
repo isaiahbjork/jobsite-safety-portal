@@ -4,6 +4,7 @@
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type { RoleTileMatrix } from "../../access";
+import type { PackedBlob } from "../../idb-blob";
 import type { Division, Employee, LibraryDocument, Project, Submission, SubmissionVersion, ToolboxTopic } from "../types";
 
 export interface Credential {
@@ -33,10 +34,10 @@ interface ServerSchema extends DBSchema {
   projects: { key: string; value: Project };
   topics: { key: string; value: ToolboxTopic };
   documents: { key: string; value: LibraryDocument };
-  docBlobs: { key: string; value: Blob };
+  docBlobs: { key: string; value: Blob | PackedBlob };
   submissions: { key: string; value: Submission; indexes: { byIdem: string; byProject: string; byDate: string } };
   versions: { key: string; value: SubmissionVersion; indexes: { bySubmission: string } };
-  media: { key: string; value: { id: string; blob: Blob; name: string; mimeType: string } };
+  media: { key: string; value: { id: string; blob: Blob | PackedBlob; name: string; mimeType: string } };
   credentials: { key: string; value: Credential };
   resetTokens: { key: string; value: ResetToken };
   receipts: { key: string; value: Receipt };

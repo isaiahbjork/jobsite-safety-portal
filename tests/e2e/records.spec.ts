@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { footerFits, isPhone, signInAs } from "./helpers";
+import { footerFits, isPhone, sign, signInAs } from "./helpers";
 
 test("records: calendar by project, filters, bulk ZIP", async ({ page }) => {
   await signInAs(page, "admin");
@@ -42,6 +42,14 @@ test("revision: diff, history and forced re-signing", async ({ page }) => {
   await expect(page.getByText("Added walk-through note")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("Needs signatures").first()).toBeVisible();
   await expect(page.getByTestId("collect-signatures")).toBeVisible();
+
+  // Re-sign: the voided slot is collected again and the record is complete.
+  await page.getByTestId("collect-signatures").click();
+  await page.getByTestId("sign-submitter").last().click();
+  await sign(page);
+  await page.getByTestId("send-signatures").click();
+  await expect(page.getByText("Complete").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("collect-signatures")).toBeHidden();
 });
 
 test("records keep their filters after opening a record", async ({ page }) => {

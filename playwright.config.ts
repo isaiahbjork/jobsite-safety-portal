@@ -19,6 +19,8 @@ export default defineConfig({
   projects: [
     { name: "phone-390", use: { ...devices["Pixel 7"], viewport: { width: 390, height: 844 } } },
     { name: "desktop-1440", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } },
+    // Safari on iPhone: the engine field crews actually use (IndexedDB, service worker, touch).
+    { name: "iphone-webkit", use: { ...devices["iPhone 13"], viewport: { width: 390, height: 844 } } },
   ],
   webServer: { command: `node scripts/serve.mjs ${PORT}`, url: `http://localhost:${PORT}/jobsite-safety-portal/sign-in/`, reuseExistingServer: !process.env.CI },
 });

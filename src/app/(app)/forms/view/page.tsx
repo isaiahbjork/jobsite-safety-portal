@@ -183,7 +183,7 @@ function RecordView({ s, versions }: { s: Submission; versions: SubmissionVersio
             </ul>
           </section>
 
-          {!viewing && needs.length > 0 && (
+          {!viewing && (needs.length > 0 || collecting) && (
             <section className="mt-10" aria-labelledby="collect">
               {!collecting ? (
                 <div className="rounded-[16px] bg-accent-wash px-5 py-4">
