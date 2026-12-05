@@ -35,11 +35,22 @@ function paint(ctx: CanvasRenderingContext2D, strokes: Stroke[], scale: number) 
   }
 }
 
-export function strokesToPng(strokes: Stroke[], width = W, height = H) {
+/** Renders the strokes cropped to the ink (2x), so a stored signature fills its slot in lists and the PDF. */
+export function strokesToPng(strokes: Stroke[]) {
+  const pts = strokes.flatMap((s) => s.points);
+  if (!pts.length) return "";
+  const pad = 10;
+  const x0 = Math.max(0, Math.min(...pts.map((p) => p[0])) - pad);
+  const y0 = Math.max(0, Math.min(...pts.map((p) => p[1])) - pad);
+  const x1 = Math.min(W, Math.max(...pts.map((p) => p[0])) + pad);
+  const y1 = Math.min(H, Math.max(...pts.map((p) => p[1])) + pad);
+  const scale = 2;
   const c = document.createElement("canvas");
-  c.width = width;
-  c.height = height;
-  paint(c.getContext("2d")!, strokes, width / W);
+  c.width = Math.max(1, Math.round((x1 - x0) * scale));
+  c.height = Math.max(1, Math.round((y1 - y0) * scale));
+  const ctx = c.getContext("2d")!;
+  ctx.translate(-x0 * scale, -y0 * scale);
+  paint(ctx, strokes, scale);
   return c.toDataURL("image/png");
 }
 
