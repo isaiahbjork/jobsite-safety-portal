@@ -77,7 +77,7 @@ function Projects() {
         <Empty icon="building" title="No projects match" />
       ) : (
         <>
-          <div className="mt-6 hidden grid-cols-[80px_minmax(0,2.2fr)_110px_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_70px_110px] gap-4 border-b border-hair pb-2 xl:grid">
+          <div className="mt-6 hidden grid-cols-[72px_minmax(0,2.8fr)_96px_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_52px_96px] gap-4 border-b border-hair pb-2 xl:grid">
             {["No.", "Project", "Status", "Division", "PM", "Superintendent", "Crew", "Dates"].map((h) => (
               <div key={h} className="label-mono">
                 {h}
@@ -89,7 +89,7 @@ function Projects() {
               <li key={p.id}>
                 <Link
                   href={`/admin/projects/edit/?id=${p.id}`}
-                  className="flex min-h-[76px] items-center gap-3 py-3.5 hover:bg-ink/[0.015] xl:grid xl:grid-cols-[80px_minmax(0,2.2fr)_110px_minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_70px_110px] xl:gap-4"
+                  className="flex min-h-[76px] items-center gap-3 py-3.5 hover:bg-ink/[0.015] xl:grid xl:grid-cols-[72px_minmax(0,2.8fr)_96px_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.1fr)_52px_96px] xl:gap-4"
                   data-testid="project-row"
                 >
                   <span className="hidden font-mono text-[13px] font-medium text-accent-ink xl:block">{p.number}</span>

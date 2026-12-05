@@ -74,7 +74,7 @@ function ProjectForm({ initial, title }: { initial: Project; title: string }) {
   const employees = useMemo(() => (dir?.employees ?? []).filter((e) => e.active || p.personnelIds.includes(e.id)), [dir, p.personnelIds]);
   const pms = employees.filter((e) => hasRole(e, "project_manager", "division_manager", "admin"));
   const supers = employees.filter((e) => hasRole(e, "superintendent", "foreman"));
-  const people = employees.map((e) => ({ id: e.id, label: `${e.firstName} ${e.lastName}`, meta: `${e.title} · ${ROLE_LABEL[primaryRole(e)]}` }));
+  const people = employees.map((e) => ({ id: e.id, label: `${e.firstName} ${e.lastName}`, meta: e.title === ROLE_LABEL[primaryRole(e)] ? e.title : `${e.title} · ${ROLE_LABEL[primaryRole(e)]}` }));
 
   const set = <K extends keyof Project>(k: K, v: Project[K]) => setP((x) => ({ ...x, [k]: v }));
   const setAddr = (k: keyof Project["address"], v: string) => setP((x) => ({ ...x, address: { ...x.address, [k]: v } }));

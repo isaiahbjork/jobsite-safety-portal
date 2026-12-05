@@ -17,6 +17,8 @@ const CATEGORY_LABEL: Record<DocCategory, string> = {
   training: "Training and quick cards",
 };
 
+const SHORT_LABEL: Record<DocCategory, string> = { manual: "Manual", sds: "SDS", policy: "Policies", emergency: "Emergency", training: "Training" };
+
 export default function LibraryPage() {
   return (
     <Suspense fallback={null}>
@@ -134,7 +136,7 @@ function Library() {
           value={cat}
           onChange={setCat}
           label="Category"
-          options={[{ value: "all", label: "All" }, ...DOC_CATEGORIES.filter((c) => docs?.some((d) => d.category === c)).map((c) => ({ value: c, label: CATEGORY_LABEL[c].replace("Training and quick cards", "Training") }))]}
+          options={[{ value: "all", label: "All" }, ...DOC_CATEGORIES.filter((c) => docs?.some((d) => d.category === c)).map((c) => ({ value: c, label: SHORT_LABEL[c] }))]}
         />
       </div>
 

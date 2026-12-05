@@ -378,12 +378,12 @@ function RoleMatrix() {
 
       {/* Desktop: one grid */}
       <div className="scroll-thin mt-6 hidden overflow-x-auto lg:block">
-        <table className="w-full border-collapse text-left">
+        <table className="w-full table-fixed border-collapse text-left">
           <thead>
             <tr className="border-b border-hair">
-              <th className="label-mono py-2 pr-4 font-medium">Role</th>
+              <th className="label-mono w-[190px] py-2 pr-4 align-bottom font-medium">Role</th>
               {TILES.map((t) => (
-                <th key={t} className="label-mono px-1 py-2 text-center text-[10px] leading-tight font-medium">
+                <th key={t} className="label-mono px-1 py-2 text-center align-bottom text-[10px] leading-[1.35] font-medium">
                   {TILE_LABEL[t]}
                 </th>
               ))}
@@ -394,7 +394,7 @@ function RoleMatrix() {
               <tr key={r} className="hover:bg-ink/[0.015]">
                 <td className="py-2 pr-4">
                   <div className="text-[15px] font-semibold">{ROLE_LABEL[r]}</div>
-                  <div className="text-[12.5px] text-ink-3">{counts.get(r) ?? 0} people</div>
+                  <div className="text-[12.5px] text-ink-3">{counts.get(r) ?? 0} {counts.get(r) === 1 ? "person" : "people"}</div>
                 </td>
                 {TILES.map((t) => {
                   const on = m[r].includes(t);
@@ -427,7 +427,7 @@ function RoleMatrix() {
           <section key={r} className="py-5">
             <div className="mb-3 flex items-baseline justify-between">
               <h3 className="text-[16.5px] font-semibold">{ROLE_LABEL[r]}</h3>
-              <span className="text-[13px] text-ink-3">{counts.get(r) ?? 0} people</span>
+              <span className="text-[13px] text-ink-3">{counts.get(r) ?? 0} {counts.get(r) === 1 ? "person" : "people"}</span>
             </div>
             <Chips label={`${ROLE_LABEL[r]} tiles`} value={m[r]} options={TILES.map((t) => ({ value: t, label: TILE_LABEL[t] }))} onChange={(v) => setM({ ...m, [r]: v as Tile[] })} />
           </section>

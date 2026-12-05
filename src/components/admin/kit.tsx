@@ -24,7 +24,7 @@ export function SearchInput({ value, onChange, placeholder, label }: { value: st
   return (
     <div className="relative min-w-0 flex-1">
       <Icon name="search" size={20} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-4" />
-      <input className="field pr-11 pl-11" type="search" placeholder={placeholder} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
+      <input className="field" style={{ paddingLeft: 44, paddingRight: 44 }} type="search" placeholder={placeholder} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
       {value && (
         <button
           type="button"
