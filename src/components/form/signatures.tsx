@@ -241,6 +241,7 @@ function SignSheet({
                         <button
                           type="button"
                           aria-pressed={on}
+                          data-testid="signer-choice"
                           onClick={() => {
                             setSigner(on ? null : asSigner(e));
                             setVisitor("");

@@ -111,7 +111,7 @@ export function SignaturePad({ onChange, label }: { onChange: (strokes: Stroke[]
           <span className="text-[20px] leading-none text-ink-4">×</span>
           <span className="mb-[3px] h-px flex-1 bg-hair-2" />
         </div>
-        {empty && <span className="pointer-events-none absolute top-4 left-5 text-[14px] text-ink-4">Sign with your finger</span>}
+        {empty && <span className="pointer-events-none absolute top-4 left-5 text-[14px] text-ink-4">Sign here</span>}
       </div>
       <div className="mt-2 flex justify-end">
         <button

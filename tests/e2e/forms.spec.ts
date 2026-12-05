@@ -1,0 +1,48 @@
+import { expect, test } from "@playwright/test";
+import { sign, signInAs } from "./helpers";
+
+test("toolbox talk: topic, crew, multi-signer signatures, autosave, submit, PDF", async ({ page }) => {
+  await signInAs(page, "foreman");
+  await page.goto("forms/");
+  await page.getByTestId("start-toolbox-talk").click();
+  await page.waitForURL(/forms\/fill/);
+
+  // System context is captured and locked.
+  const ctx = page.getByTestId("context-block");
+  await expect(ctx).toContainText("Marcus Reyes");
+  await expect(ctx).toContainText(/Location/);
+
+  // Submitting empty points at what's missing.
+  await page.getByTestId("submit-form").click();
+  await expect(page.getByText("Required").or(page.getByText("Signature required")).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Choose a topic" }).click();
+  await page.getByRole("dialog").getByRole("button").nth(1).click();
+  await page.getByLabel("Length of talk").fill("15");
+
+  // Autosave survives a reload.
+  await expect(page.getByTestId("autosave")).toContainText("Saved on this phone");
+  await page.reload();
+  await expect(page.getByLabel("Length of talk")).toHaveValue("15");
+
+  await page.getByTestId("sign-presenter").click();
+  await sign(page);
+  // Two crew members sign on the same phone.
+  for (let i = 0; i < 2; i++) {
+    await page.getByTestId("sign-crew").click();
+    await page.waitForTimeout(500);
+    await page.getByTestId("signer-choice").first().click();
+    await sign(page);
+  }
+  await expect(page.getByTestId("signature-row")).toHaveCount(3);
+
+  await page.getByTestId("submit-form").click();
+  await page.waitForURL(/tab=mine/);
+  await expect(page.locator('[data-sync-state="synced"]').first().or(page.getByTestId("sent-row").first())).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("sent-row").first()).toContainText("Toolbox Talk", { timeout: 15_000 });
+
+  await page.getByTestId("sent-row").first().click();
+  await expect(page.getByText("Complete").first()).toBeVisible();
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("download-pdf").click()]);
+  expect(dl.suggestedFilename()).toMatch(/_TT_.*\.pdf$/);
+});
