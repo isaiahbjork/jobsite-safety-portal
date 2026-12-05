@@ -99,6 +99,7 @@ body {
   transform: scale(0.97);
 }
 
+@layer components {
 /* Inputs: white, hairline, no grey fills. */
 .field {
   width: 100%;
@@ -165,6 +166,7 @@ select.field-sm {
   textarea.field {
     min-height: 96px;
   }
+}
 }
 
 /* Hairline rules that survive on retina. */
