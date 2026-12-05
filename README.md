@@ -49,7 +49,14 @@ switches to Supabase with two environment variables.
   Open-Meteo (no key; cached for offline), and the project's crew. System values are shown locked and can't be
   edited; the submit time is set by the server.
 - Multi-signer e-signatures: each slot says who signs and what it attests to. Crew sign-in passes the phone from
-  person to person and requires every ticked attendee. Visitors can sign by name.
+  person to person and requires every ticked attendee; unticking someone drops or voids their signature. Visitors
+  can sign by name. Only the person who filed a form signs its "submitted by" slot, so an office revision waits on
+  them instead of letting the reviser sign in their place (checked in the app, the local backend and the Postgres
+  functions). Signers can type their name and tick an attestation instead of drawing.
+- Safety logic in the templates: a crane pick over 100 % of chart capacity can't be submitted and over 75 % needs a
+  PM sign-off; every inspection item marked at risk gets a linked corrective action with an owner and a due date,
+  and open actions sit on the office home until closed; one Daily Report per project per day (starting another
+  opens the one already filed); report dates and incident times can't be in the future.
 - Camera photos compressed on the phone (longest edge 1600 px, JPEG 0.72), per-item photos on failed checklist
   items, file attachments up to 15 MB, notes.
 - Autosave to the phone on every change (and on app switch), with a visible "Saved on this phone" time.
@@ -59,10 +66,11 @@ switches to Supabase with two environment variables.
 
 **Part 3: records**
 - Month/year calendar with per-day counts, filterable by project; tap a day to list it.
-- Search and filters: project name or number, division, date or range, form type, employee, completion, revised
-  or not. Filters live in the URL, so Back returns to the same view and links can be shared.
-- Single PDF download, bulk ZIP (JSZip) of the selection with an `index.csv`, CSV of the record list, and a crew
-  hours CSV for payroll (one row per person per daily report).
+- Search and filters: full text (project, people, anything written on the form, crew and signer names), division,
+  date or range, form type, employee, completion, revised or not. Filters live in the URL, so Back returns to the same view and links can be shared.
+- Single PDF download, bulk ZIP (JSZip) of the selection with an `index.csv`, CSV of the record list (full text,
+  one column per field when filtered to one form, formula-safe), and a crew hours CSV for payroll (one row per
+  person per job per day, flagging anyone on two jobs).
 - Revision history: submitter and time, who revised, when and why, a field-level diff, every prior version
   viewable and downloadable, and forced re-signing: editing a section voids the signatures that attest to it and
   the record shows "Needs signatures" until they're collected again.
@@ -200,4 +208,5 @@ More: [docs/PROPOSAL_NOTES.md](docs/PROPOSAL_NOTES.md).
 - iOS doesn't support Background Sync; the outbox sends when the app is opened or comes back online.
 - `submit_form` in SQL requires one signature per required slot; the stricter "every ticked crew member" rule is
   enforced in the app and the in-browser backend.
-- Notifications on incidents and assigned corrective actions are the next items on the roadmap, not built yet.
+- Notifications on incidents and assigned corrective actions (email or push) are the next items on the roadmap, not
+  built yet; open actions already show on the office home and on the assignee's home.

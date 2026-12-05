@@ -221,7 +221,7 @@ function ProjectBar({ project, weather, onPick }: { project: Project; weather: W
             <span className="font-mono text-[13px] font-medium text-accent-ink">{project.number}</span>
             <span className="label-mono text-[10.5px]">Project</span>
           </div>
-          <div className="mt-0.5 truncate text-[19px] font-semibold tracking-[-0.015em]">{project.name}</div>
+          <div className="mt-0.5 line-clamp-2 text-[19px] leading-tight font-semibold tracking-[-0.015em]">{project.name}</div>
           <div className="mt-1 text-[14.5px] text-ink-3">
             {project.address.line1}, {project.address.city}
           </div>
