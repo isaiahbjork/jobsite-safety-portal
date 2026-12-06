@@ -25,6 +25,7 @@ psql "$DATABASE_URL" -f supabase/seed/form_templates.sql   # the 11 form templat
 | `0003_records_rpc.sql` | `submit_form`, `revise_submission`, `add_signatures` (idempotent, server-side checks: who may sign each slot, approvals by the project's superintendent or PM, critical-lift sign-off, over-capacity block) |
 | `0004_storage.sql` | Private `library` and `submission-media` buckets and their policies |
 | `0005_corrective_actions.sql` | Corrective actions as records (created from inspections, closed with a note and after photos), the assignee's read access to the inspector's photos, and `project_activity` for the role homes |
+| `0006_named_signers.sql` | Named-worker slots signed only by the person the form names (never the filer or the project's approvers), no visitor signatures under a roster name, signatures as history events that don't bump the version, and an after photo to close an action the inspector photographed |
 
 `supabase/seed/form_templates.sql` is generated from `src/lib/forms/templates`. A test fails if the two
 drift; regenerate with `UPDATE_SEED=1 npm run test:rls`.
@@ -84,7 +85,9 @@ What the record functions check, so a modified client can't skip it:
 - **revise_submission**: you can read the record and `baseVersion` is current (otherwise HTTP 409, the
   device asks the person to reopen). The server compares the values itself and voids every signature whose
   slot attests to a changed section, so the record goes back to "needs signatures".
-- **add_signatures**: appends signatures (re-signing, a supervisor signing later) and recomputes completion.
+- **add_signatures**: appends signatures (re-signing, a supervisor approving later) and recomputes completion.
+  The content didn't change, so the version stays; the signatures are written to `submission_versions` as a
+  `signature` event on that version.
 
 Submission rows are never deleted by a cascade: closing a project or deactivating a person keeps every record.
 

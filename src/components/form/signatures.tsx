@@ -117,9 +117,9 @@ export function SignatureSlots({
           : !named.name
             ? `Fill in “${named.field}” first. ${slot.label} is signed by the person named there.`
             : slot.independent && named.id && named.id === submitter.id
-              ? `${named.name} filed this form, so can’t also sign as ${slot.label.toLowerCase()}. Name the person doing the work in “${named.field}”.`
+              ? `${named.name} filed this form and can’t also be the ${slot.label.toLowerCase()}. Write in the person doing that work.`
               : slot.independent && named.id && (named.id === project?.superintendentId || named.id === project?.pmId)
-                ? `${named.name} approves this project’s forms, so can’t sign as ${slot.label.toLowerCase()}. Name the person doing the work in “${named.field}”.`
+                ? `${named.name} approves this project’s forms and can’t also be the ${slot.label.toLowerCase()}. Write in the person doing that work.`
                 : null;
         const canAdd = !elsewhere && !namedBlock && (many ? true : valid.length === 0);
         const error = errors?.[slot.id];

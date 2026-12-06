@@ -51,27 +51,35 @@ switches to Supabase with two environment variables.
   edited; the submit time is set by the server.
 - Multi-signer e-signatures: each slot says who signs and what it attests to. Crew sign-in passes the phone from
   person to person and requires every ticked attendee; unticking someone drops or voids their signature. Visitors
-  can sign crew slots by name. Only the person who filed a form signs its "submitted by" slot, so an office revision
+  can sign crew slots by name, but never under the name of someone on the roster. Slots for a named worker (the crane
+  operator, the rigger, the hot work operator, the fire watch, the worker being oriented) are signed by the person
+  written in that field and nobody else, and never by the person who filed the form or the project's approvers.
+  Only the person who filed a form signs its "submitted by" slot, so an office revision
   waits on them instead of letting the reviser sign in their place. Approval slots (a JHA's supervisor approval, an
   inspection's review, a critical lift's PM sign-off) resolve to the project's superintendent or PM, never the
   person who filed it and never a typed name; they don't hold up filing, they go to the approver's home as "Needs
-  your approval", and the approver signs from their own sign-in. All of this is checked in the app, the in-browser
+  your approval", and the approver approves from the top of the record in one sheet, from their own sign-in. An
+  approval is a signature on the version it approves, never a new version. All of this is checked in the app, the in-browser
   backend and the Postgres functions. Signers can type their name and tick an attestation instead of drawing.
 - Safety logic in the templates: a crane pick over 100 % of chart capacity can't be submitted and over 75 % needs the
   PM's sign-off (both enforced in SQL too); one Daily Report per project per day (starting another opens the one
-  already filed), and its "toolbox talk held?" answer checks against the talks on file; report dates and incident
+  already filed), and its "toolbox talk held?" answer checks against the talks on file (a Yes with none on file is
+  flagged on the record, the PDF and the CSV); report dates and incident
   times can't be in the future. The JHA has a crew list that drives the crew review, hazard photos and risk levels.
 - Corrective actions are records of their own: every inspection item marked at risk gets one, with an owner and a
-  due date. The person assigned sees it on their home (overdue in red), works it in an action sheet and closes it
-  with a note and an "after" photo. Closing never edits the inspection, so the inspector's signature stands.
-  Records has a Corrective actions view (open, closed, by person and project), and inspections show their open
-  actions.
+  due date. The person assigned sees it on their home (overdue first) and all of their actions on Your actions, at
+  any role, works it in an action sheet and closes it with a note and an "after" photo (required when the inspector
+  photographed the item). Closing never edits the inspection, so the inspector's signature stands. Records has a
+  Corrective actions view (open, closed newest first with who closed it, by person and project), inspections show
+  their open actions, and the inspection PDF prints each action's live status and how it was closed.
 - Camera photos compressed on the phone (longest edge 1600 px, JPEG 0.72), per-item photos on failed checklist
   items, file attachments up to 15 MB, notes.
 - Autosave to the phone on every change (and on app switch), with a visible "Saved on this phone" time.
 - Offline save with automatic sync (below), a visible sync state everywhere, and no duplicates.
 - A PDF per record built in the browser with pdf-lib: the locked system context, every section, real table
-  columns, photos, signatures (voided ones struck through), the revision history and page numbers.
+  columns, photos, signatures (voided ones struck through), the history (versions, approvals, re-signing) and page
+  numbers. The app, the PDF, the CSVs and the ZIP index use the same status words: Complete, Awaiting approval,
+  Needs signatures.
 
 **Part 3: records**
 - Month/year calendar with per-day counts, filterable by project; tap a day to list it.
@@ -83,7 +91,10 @@ switches to Supabase with two environment variables.
   formula-safe), and a crew hours CSV for payroll (one row per person per job per day, flagging anyone on two jobs).
 - Revision history: submitter and time, who revised, when and why, a field-level diff, every prior version
   viewable and downloadable, and forced re-signing: editing a section voids the signatures that attest to it and
-  the record shows "Needs signatures" until they're collected again.
+  the record shows "Needs signatures" until they're collected again. Version numbers count content edits only;
+  approvals and re-signing show in the history as signature events.
+- A refused item in the outbox (say, an approval the server wouldn't take) says why and can be opened to fix or
+  taken out; a refused form goes back to the drafts, so nothing typed is lost.
 - Records are kept when a project closes (closed projects still appear in Records; you just can't file new forms).
 - Optional OneDrive copy: documented in [docs/ONEDRIVE.md](docs/ONEDRIVE.md), not built.
 
