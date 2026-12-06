@@ -14,7 +14,7 @@ screen changes. The switch is two build-time variables.
 
 ```bash
 npx supabase link --project-ref <ref>
-npx supabase db push                     # supabase/migrations/0001..0004
+npx supabase db push                     # supabase/migrations/0001..0005
 psql "$DATABASE_URL" -f supabase/seed/form_templates.sql   # the 11 form templates
 ```
 
@@ -22,8 +22,9 @@ psql "$DATABASE_URL" -f supabase/seed/form_templates.sql   # the 11 form templat
 | --- | --- |
 | `0001_schema.sql` | Tables, locked system fields (trigger), append-only revision history |
 | `0002_access.sql` | `has_role`, `has_tile`, `can_access_project`, RLS on every table |
-| `0003_records_rpc.sql` | `submit_form`, `revise_submission`, `add_signatures` (idempotent, server-side checks) |
+| `0003_records_rpc.sql` | `submit_form`, `revise_submission`, `add_signatures` (idempotent, server-side checks: who may sign each slot, approvals by the project's superintendent or PM, critical-lift sign-off, over-capacity block) |
 | `0004_storage.sql` | Private `library` and `submission-media` buckets and their policies |
+| `0005_corrective_actions.sql` | Corrective actions as records (created from inspections, closed with a note and after photos), the assignee's read access to the inspector's photos, and `project_activity` for the role homes |
 
 `supabase/seed/form_templates.sql` is generated from `src/lib/forms/templates`. A test fails if the two
 drift; regenerate with `UPDATE_SEED=1 npm run test:rls`.

@@ -12,7 +12,7 @@ import { beginForm } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import type { Draft, Submission } from "@/lib/data/types";
 import { drafts as draftStore } from "@/lib/device/db";
-import { progress, summarize } from "@/lib/forms/engine";
+import { awaitingApprovalOnly, progress, summarize } from "@/lib/forms/engine";
 import { CATEGORY_LABEL, type FormCategory, type FormTemplate } from "@/lib/forms/schema";
 import { TEMPLATES, findTemplate } from "@/lib/forms/templates";
 
@@ -249,7 +249,7 @@ function MyForms() {
                         {t && summarize(t, s.values, lookups) ? ` · ${summarize(t, s.values, lookups)}` : ""}
                       </div>
                     </div>
-                    {s.status === "needs_signatures" ? <Pill tone="warn">Needs signatures</Pill> : s.version > 1 ? <Pill>v{s.version}</Pill> : null}
+                    {s.status === "needs_signatures" ? <Pill tone="warn">{t && awaitingApprovalOnly(t, s.signatures, s.values) ? "Awaiting approval" : "Needs signatures"}</Pill> : s.version > 1 ? <Pill>v{s.version}</Pill> : null}
                     <Icon name="chev-r" size={20} className="shrink-0 text-ink-4" />
                   </Link>
                 </li>

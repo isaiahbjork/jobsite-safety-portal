@@ -29,9 +29,10 @@ switches to Supabase with two environment variables.
   a role-by-tile matrix; per-person overrides add or remove tiles and grant extra projects or whole divisions.
 - Record visibility follows the job: your own forms always; others' with the Records tile on projects you're
   assigned to, manage, or were granted. Company-wide for Admin, HR, Payroll and Accounting.
-- A phone home screen built around today: the Daily Report button knows if it's started, filed or not; this week's
-  toolbox talk; signatures owed; incident reporting one tap away. Office roles get jobs with no report yet, recent
-  incidents and records waiting on signatures.
+- A home screen built around today and around what needs you, computed from the jobs you can see: the Daily Report
+  button knows if it's started, filed, or waiting on your signature; this week's toolbox talk (the same answer for the
+  foreman and the crew); approvals you owe; corrective actions assigned to you. Superintendents, PMs and the office
+  also get jobs with no report yet, open actions on their jobs, incidents and records waiting on signatures.
 - Admin screens for employees, divisions and projects (name, number, client, address, GPS with "use my location",
   division, PM, superintendent, personnel, dates, status, nearest hospital, muster point).
 - Installable PWA: manifest scoped to the Pages base path, app icon, iOS splash screens for every current iPhone,
@@ -50,13 +51,21 @@ switches to Supabase with two environment variables.
   edited; the submit time is set by the server.
 - Multi-signer e-signatures: each slot says who signs and what it attests to. Crew sign-in passes the phone from
   person to person and requires every ticked attendee; unticking someone drops or voids their signature. Visitors
-  can sign by name. Only the person who filed a form signs its "submitted by" slot, so an office revision waits on
-  them instead of letting the reviser sign in their place (checked in the app, the local backend and the Postgres
-  functions). Signers can type their name and tick an attestation instead of drawing.
-- Safety logic in the templates: a crane pick over 100 % of chart capacity can't be submitted and over 75 % needs a
-  PM sign-off; every inspection item marked at risk gets a linked corrective action with an owner and a due date,
-  and open actions sit on the office home until closed; one Daily Report per project per day (starting another
-  opens the one already filed); report dates and incident times can't be in the future.
+  can sign crew slots by name. Only the person who filed a form signs its "submitted by" slot, so an office revision
+  waits on them instead of letting the reviser sign in their place. Approval slots (a JHA's supervisor approval, an
+  inspection's review, a critical lift's PM sign-off) resolve to the project's superintendent or PM, never the
+  person who filed it and never a typed name; they don't hold up filing, they go to the approver's home as "Needs
+  your approval", and the approver signs from their own sign-in. All of this is checked in the app, the in-browser
+  backend and the Postgres functions. Signers can type their name and tick an attestation instead of drawing.
+- Safety logic in the templates: a crane pick over 100 % of chart capacity can't be submitted and over 75 % needs the
+  PM's sign-off (both enforced in SQL too); one Daily Report per project per day (starting another opens the one
+  already filed), and its "toolbox talk held?" answer checks against the talks on file; report dates and incident
+  times can't be in the future. The JHA has a crew list that drives the crew review, hazard photos and risk levels.
+- Corrective actions are records of their own: every inspection item marked at risk gets one, with an owner and a
+  due date. The person assigned sees it on their home (overdue in red), works it in an action sheet and closes it
+  with a note and an "after" photo. Closing never edits the inspection, so the inspector's signature stands.
+  Records has a Corrective actions view (open, closed, by person and project), and inspections show their open
+  actions.
 - Camera photos compressed on the phone (longest edge 1600 px, JPEG 0.72), per-item photos on failed checklist
   items, file attachments up to 15 MB, notes.
 - Autosave to the phone on every change (and on app switch), with a visible "Saved on this phone" time.
@@ -66,11 +75,12 @@ switches to Supabase with two environment variables.
 
 **Part 3: records**
 - Month/year calendar with per-day counts, filterable by project; tap a day to list it.
-- Search and filters: full text (project, people, anything written on the form, crew and signer names), division,
-  date or range, form type, employee, completion, revised or not. Filters live in the URL, so Back returns to the same view and links can be shared.
+- Search and filters: full text across every month (project, people, anything written on the form, crew and signer
+  names) with the matching words shown under each result and a month facet, plus division, date or range, form
+  type, employee, completion, revised or not. Filters live in the URL, so Back returns to the same view and links can be shared.
 - Single PDF download, bulk ZIP (JSZip) of the selection with an `index.csv`, CSV of the record list (full text,
-  one column per field when filtered to one form, formula-safe), and a crew hours CSV for payroll (one row per
-  person per job per day, flagging anyone on two jobs).
+  one column per field when filtered to one form, bare numbers with the unit in the header, ISO dates,
+  formula-safe), and a crew hours CSV for payroll (one row per person per job per day, flagging anyone on two jobs).
 - Revision history: submitter and time, who revised, when and why, a field-level diff, every prior version
   viewable and downloadable, and forced re-signing: editing a section voids the signatures that attest to it and
   the record shows "Needs signatures" until they're collected again.
@@ -146,6 +156,7 @@ defines `has_role`, `has_tile` (role tiles + extra − removed) and `can_access_
 |---|---|---|
 | employees, divisions, projects | signed-in (projects scoped by access) | People tile / Projects tile |
 | submissions | own, or Records tile + project access | only through `submit_form`, `revise_submission`, `add_signatures` |
+| corrective_actions | the person assigned, or whoever can see the inspection | created by the record functions; closed only through `close_corrective_action` |
 | submission_versions | as the submission | append-only, written by the functions |
 | library_documents, toolbox_topics | signed-in | Manage library tile |
 | storage `submission-media` | uploader's own folder; readers of the record | uploader |
@@ -159,17 +170,19 @@ even from the table owner. Details and setup: [docs/SUPABASE.md](docs/SUPABASE.m
 ```bash
 npm install
 npm run typecheck
-npm run test:unit     # form engine, sync engine, photo storage (43 tests)
-npm run test:rls      # migrations on PGlite: RLS, idempotency, locked fields, template seed (31 tests)
+npm run test:unit     # form engine, sync engine, photo storage, the in-browser backend's rules (59 tests)
+npm run test:rls      # migrations on PGlite: RLS, approvals, corrective actions, idempotency, locked fields (46 tests)
 npm run build         # static export + service worker
-npm run test:e2e      # Playwright: Chromium 390 and 1440, WebKit iPhone 13 (30 runs)
+npm run test:e2e      # Playwright: Chromium 390 and 1440, WebKit iPhone 13 (45 runs)
 ```
 
 End-to-end tests cover sign-in and password reset, role tiles, private drafts on a shared phone, a toolbox talk
 with topic, a compressed photo, autosave across reload, pass-the-phone crew signatures and PDF download, a near
 miss submitted offline and synced exactly once (Chromium; Playwright's WebKit offline mode also blocks the service
-worker), the records calendar, filters, bulk ZIP and filters kept after Back, and a revision that voids a signature
-and is signed again. CI runs typecheck, unit and RLS tests on every push; the Pages workflow builds, runs the
+worker), the records calendar, filters, bulk ZIP and filters kept after Back, a revision that voids a signature
+and is signed again, a JHA that waits on the superintendent's approval until she signs it from her own sign-in, a
+corrective action closed with a note and a photo without changing the inspection, all-time search with match
+snippets, and a PM's home that counts only his jobs. CI runs typecheck, unit and RLS tests on every push; the Pages workflow builds, runs the
 Playwright suite and deploys.
 
 ## Running it
@@ -182,7 +195,7 @@ npm run build && npm run serve   # production build served under the base path
 
 ## Switching on Supabase
 
-Create the project, run the four migrations and the template seed, then set `NEXT_PUBLIC_SUPABASE_URL` and
+Create the project, run the five migrations and the template seed, then set `NEXT_PUBLIC_SUPABASE_URL` and
 `NEXT_PUBLIC_SUPABASE_ANON_KEY` as repository variables (or in `.env.local`). The next build uses
 `SupabaseAdapter`; the test-user picker disappears. Step by step: [docs/SUPABASE.md](docs/SUPABASE.md).
 
@@ -208,5 +221,5 @@ More: [docs/PROPOSAL_NOTES.md](docs/PROPOSAL_NOTES.md).
 - iOS doesn't support Background Sync; the outbox sends when the app is opened or comes back online.
 - `submit_form` in SQL requires one signature per required slot; the stricter "every ticked crew member" rule is
   enforced in the app and the in-browser backend.
-- Notifications on incidents and assigned corrective actions (email or push) are the next items on the roadmap, not
-  built yet; open actions already show on the office home and on the assignee's home.
+- Notifications on incidents, approvals and assigned corrective actions (email or push) are the next items on the
+  roadmap, not built yet; they already show on the approver's and the assignee's home.
