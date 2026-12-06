@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ContextBlock } from "@/components/form/context-block";
@@ -7,11 +8,11 @@ import { FieldInput, type FieldEnv } from "@/components/form/fields";
 import { SignatureSlots } from "@/components/form/signatures";
 import { Icon } from "@/components/icons";
 import { Screen } from "@/components/shell";
-import { Button, Empty, Sheet, Spinner, cx, fmtTime } from "@/components/ui";
+import { Button, Empty, Sheet, Spinner, cx, deviceWord, fmtTime } from "@/components/ui";
 import { filedOn, submitDraft } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import { getPosition, getWeather } from "@/lib/conditions";
-import type { Draft, Submission } from "@/lib/data/types";
+import type { Draft, ProjectActivity, Submission } from "@/lib/data/types";
 import { blobs, draftOwner, drafts } from "@/lib/device/db";
 import {
   diffValues,
@@ -60,7 +61,7 @@ function Fill() {
   if (!draft)
     return (
       <Screen title="Form" back="/forms/">
-        <Empty icon="forms" title="This draft isn’t on this phone">
+        <Empty icon="forms" title={`This draft isn’t on this ${deviceWord()}`}>
           It may have been submitted already or discarded. Submitted forms are under My forms.
         </Empty>
       </Screen>
@@ -83,6 +84,7 @@ function Editor({ initial }: { initial: Draft }) {
   const [errorStep, setErrorStep] = useState(0);
   const [original, setOriginal] = useState<Submission | null>(null);
   const [alreadyFiled, setAlreadyFiled] = useState<Submission | null>(null);
+  const [talks, setTalks] = useState<ProjectActivity[]>([]);
   const dirty = useRef(false);
 
   const project = dir?.projects.find((p) => p.id === draft.projectId) ?? null;
@@ -100,6 +102,24 @@ function Editor({ initial }: { initial: Draft }) {
   useEffect(() => {
     if (draft.revisionOf && adapter) adapter.getSubmission(draft.revisionOf.submissionId).then(setOriginal);
   }, [draft.revisionOf, adapter]);
+
+  // A Daily Report's "Toolbox talk held today?" checks against the talks actually filed on the job.
+  const asksToolbox = template.sections.some((sec) => sec.fields.some((f) => f.id === "toolbox_held"));
+  useEffect(() => {
+    if (!asksToolbox || !adapter) return;
+    const since = new Date(Date.now() - 21 * 86400_000);
+    const pad2 = (n: number) => String(n).padStart(2, "0");
+    adapter
+      .projectActivity(`${since.getFullYear()}-${pad2(since.getMonth() + 1)}-${pad2(since.getDate())}`)
+      .then((a) => setTalks(a.filter((x) => x.templateId === "toolbox-talk" && x.projectId === initial.projectId)))
+      .catch(() => setTalks([]));
+  }, [asksToolbox, adapter, initial.projectId]);
+  const reportDay = typeof draft.values.report_date === "string" ? (draft.values.report_date as string) : draft.startedAt.slice(0, 10);
+  const talkOnFile = talks.find((t) => t.formDate === reportDay);
+  // Answer it from the record when the talk is on file and nobody has answered yet.
+  useEffect(() => {
+    if (asksToolbox && talkOnFile && draftRef.current.values.toolbox_held === undefined && !draftRef.current.revisionOf) setValueRef.current("toolbox_held", true);
+  }, [asksToolbox, talkOnFile]);
 
   // Autosave to the phone, debounced. Survives a closed tab, a dead battery restart, no signal.
   useEffect(() => {
@@ -142,6 +162,9 @@ function Editor({ initial }: { initial: Draft }) {
       }),
     [template],
   );
+
+  const setValueRef = useRef(setValue);
+  setValueRef.current = setValue;
 
   const env: FieldEnv = useMemo(
     () => ({
@@ -232,9 +255,13 @@ function Editor({ initial }: { initial: Draft }) {
   function jumpTo(id: string) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    // Focus the control that takes the answer (so the keyboard opens), not a stepper button next to it.
-    setTimeout(() => (el.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select") ?? el.querySelector<HTMLElement>("button, [tabindex]"))?.focus({ preventScroll: true }), 350);
+    // Land on the control that's missing its answer (so the keyboard opens): the first empty required one,
+    // then any empty one, then the first control. Never a stepper button or a cell that's already filled.
+    const controls = [...el.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input:not([type=hidden]):not([type=file]), textarea, select")];
+    const empty = (c: { value: string }) => !c.value.trim();
+    const target = controls.find((c) => empty(c) && (c.required || c.getAttribute("aria-required") === "true")) ?? controls.find(empty) ?? controls[0] ?? el.querySelector<HTMLElement>("button, [tabindex]");
+    (target ?? el).scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => target?.focus({ preventScroll: true }), 350);
   }
 
   async function onSubmit() {
@@ -266,10 +293,10 @@ function Editor({ initial }: { initial: Draft }) {
       isRevision
         ? navigator.onLine
           ? "Revision saved. Sending…"
-          : "Revision saved on this phone. It sends when you have signal."
+          : `Revision saved on this ${deviceWord()}. It sends when you have signal.`
         : navigator.onLine
           ? "Submitted. Sending to the office…"
-          : "Saved on this phone. It sends when you have signal.",
+          : `Saved on this ${deviceWord()}. It sends when you have signal.`,
       "ok",
     );
     router.replace(isRevision ? `/forms/view/?id=${d.revisionOf!.submissionId}` : "/forms/?tab=mine");
@@ -297,7 +324,7 @@ function Editor({ initial }: { initial: Draft }) {
         </button>
       }
     >
-      <div className="mx-auto max-w-[1080px] lg:grid lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-16">
+      <div className="max-w-[1080px] lg:grid lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-16">
         <div className="min-w-0">
           <header className="pt-2 pb-6">
             <div className="label-mono flex items-center gap-2">
@@ -340,6 +367,9 @@ function Editor({ initial }: { initial: Draft }) {
                   {fields.map((f) => (
                     <div key={f.id} className={cx("min-w-0 scroll-mt-24", !f.half && "sm:col-span-2")}>
                       <FieldInput field={f} value={draft.values[f.id]} onChange={(v) => setValue(f.id, v)} error={showErrors ? check.fieldErrors[f.id] : null} env={env} sectionTitle={section.title} />
+                      {f.id === "toolbox_held" && (talkOnFile || draft.values.toolbox_held === true) && (
+                        <ToolboxNote talk={talkOnFile} projectNumber={draft.context.project.number} canStart={!!me && !!findTemplate("toolbox-talk")?.roles?.some((r) => me.roles.includes(r))} />
+                      )}
                     </div>
                   ))}
                 </div>
@@ -362,6 +392,8 @@ function Editor({ initial }: { initial: Draft }) {
               submitter={{ id: draft.context.employee.id, name: draft.context.employee.name }}
               employees={dir.employees}
               supervisors={supervisors}
+              project={project}
+              filing={!isRevision}
               errors={showErrors ? check.signatureErrors : undefined}
               onAdd={(s) => setDraft((d) => ({ ...d, signatures: [...d.signatures, s] }))}
               onRemove={(sid) => setDraft((d) => ({ ...d, signatures: d.signatures.filter((x) => x.id !== sid) }))}
@@ -379,7 +411,7 @@ function Editor({ initial }: { initial: Draft }) {
               </Button>
             ) : (
               <Button variant="primary" size="lg" block onClick={onSubmit} loading={submitting} data-testid="submit-form" iconRight="arrow">
-                {isRevision ? "Save revision" : check.valid ? "Submit" : `Submit · ${prog.done} of ${prog.total}`}
+                {isRevision ? "Save revision" : check.valid ? "Submit" : `Submit · ${prog.total - prog.done} left`}
               </Button>
             )}
           </div>
@@ -426,7 +458,7 @@ function Editor({ initial }: { initial: Draft }) {
         }
       >
         <p className="text-[15.5px] leading-relaxed text-ink-2">
-          {isRevision ? "The record stays as it is. Your edits on this phone are removed." : "Everything entered on this phone, including photos and signatures, is removed. This can’t be undone."}
+          {isRevision ? `The record stays as it is. Your edits on this ${deviceWord()} are removed.` : `Everything entered on this ${deviceWord()}, including photos and signatures, is removed. This can’t be undone.`}
         </p>
       </Sheet>
 
@@ -447,7 +479,7 @@ function Editor({ initial }: { initial: Draft }) {
       >
         {alreadyFiled && (
           <p className="text-[15.5px] leading-relaxed text-ink-2">
-            {alreadyFiled.submittedByName} filed the {template.name} for {alreadyFiled.context.project.number} on {new Date(`${alreadyFiled.formDate}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}. There’s one per project per day, so crew hours aren’t counted twice. Open it and revise it to add what’s missing. Your draft stays on this phone.
+            {alreadyFiled.submittedByName} filed the {template.name} for {alreadyFiled.context.project.number} on {new Date(`${alreadyFiled.formDate}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}. There’s one per project per day, so crew hours aren’t counted twice. Open it and revise it to add what’s missing. Your draft stays on this {deviceWord()}.
           </p>
         )}
       </Sheet>
@@ -467,7 +499,9 @@ function Editor({ initial }: { initial: Draft }) {
           <span className="mb-2 block text-[15px] font-medium">Reason for the change *</span>
           <input className="field" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Corrected crew count after payroll check" data-autofocus />
         </label>
-        <div className="label-mono mt-6 mb-2">{changes.length} changes</div>
+        <div className="label-mono mt-6 mb-2">
+          {changes.length} change{changes.length === 1 ? "" : "s"}
+        </div>
         <ul className="divide-y divide-hair border-y border-hair">
           {changes.map((c) => (
             <li key={c.fieldId} className="py-3 text-[14.5px]">
@@ -490,6 +524,33 @@ function Editor({ initial }: { initial: Draft }) {
   );
 }
 
+/** Under "Toolbox talk held today?": the talk on file for that day, or a nudge to file the one that was held. */
+function ToolboxNote({ talk, projectNumber, canStart }: { talk?: ProjectActivity; projectNumber: string; canStart: boolean }) {
+  const { topicTitle } = useApp();
+  if (talk)
+    return (
+      <p className="mt-2 flex items-start gap-2 text-[14px] leading-snug text-ok" data-testid="toolbox-on-file">
+        <Icon name="check" size={17} strokeWidth={2.25} className="mt-0.5 shrink-0" />
+        <span>
+          On file: {topicTitle(talk.topic ?? "")}, {fmtTime(talk.submittedAt)} by {talk.submittedByName}.
+        </span>
+      </p>
+    );
+  return (
+    <div className="mt-2 flex items-start gap-2 text-[14px] leading-snug text-[#5f3b03]" data-testid="toolbox-missing">
+      <Icon name="alert" size={17} className="mt-0.5 shrink-0" />
+      <span>
+        No toolbox talk is filed for {projectNumber} on this date. File it so the records agree.
+        {canStart && (
+          <Link href="/forms/new/?t=toolbox-talk" className="ml-1 font-semibold underline decoration-[#5f3b03]/40 underline-offset-4">
+            Start the Toolbox Talk
+          </Link>
+        )}
+      </span>
+    </div>
+  );
+}
+
 function StepDot({ done, error }: { done: boolean; error: boolean }) {
   return (
     <span
@@ -508,11 +569,11 @@ function SaveState({ saving, savedAt }: { saving: boolean; savedAt: string | nul
     <p className="mt-3 flex h-5 items-center gap-1.5 text-[13.5px] text-ink-3" aria-live="polite" data-testid="autosave">
       {saving ? (
         <>
-          <Spinner size={13} /> Saving on this phone…
+          <Spinner size={13} /> Saving on this {deviceWord()}…
         </>
       ) : savedAt ? (
         <>
-          <Icon name="device" size={15} /> Saved on this phone · {fmtTime(savedAt)}
+          <Icon name="device" size={15} /> Saved on this {deviceWord()} · {fmtTime(savedAt)}
         </>
       ) : null}
     </p>

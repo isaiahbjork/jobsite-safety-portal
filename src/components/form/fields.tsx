@@ -3,12 +3,12 @@
 // One renderer for every field type in the template schema. Screens never hand-build a form.
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type TextareaHTMLAttributes } from "react";
 import { computeValue, computedBlocked, computedWarning, checklistLabels, rowId } from "@/lib/forms/engine";
 import type { ChecklistAnswer, ChecklistField, Field, FormTemplate, TableField, TableRow } from "@/lib/forms/schema";
 import type { Attachment, Employee, FormValues, ToolboxTopic } from "@/lib/data/types";
 import { Icon } from "../icons";
-import { Button, Checkbox, Chips, FieldShell, Segmented, Sheet, Spinner, cx, fmtBytes } from "../ui";
+import { Button, Checkbox, Chips, FieldShell, Segmented, Sheet, Spinner, cx, deviceWord, fmtBytes } from "../ui";
 import { useMediaUrl } from "./media";
 import { findTemplate } from "@/lib/forms/templates";
 
@@ -95,7 +95,7 @@ export function FieldInput({
 
     case "textarea":
       return shell(
-        <textarea
+        <GrowingTextarea
           id={id}
           className="field"
           rows={3}
@@ -437,24 +437,42 @@ function TableInput({ field, rows, onChange, env }: { field: TableField; rows: T
                       `Row ${i + 1}`
                     )}
                   </span>
-                  <button
-                    type="button"
-                    aria-label={`Remove row ${i + 1}`}
-                    onClick={() => onChange(rows.filter((_, j) => j !== i))}
-                    className="press -my-1.5 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-bad-wash hover:text-bad"
-                  >
-                    <Icon name="trash" size={19} />
-                  </button>
+                  {/* A row raised by an item at risk stays until the item is safe again; it has no delete. */}
+                  {!linked && (
+                    <button
+                      type="button"
+                      aria-label={`Remove row ${i + 1}`}
+                      onClick={() => onChange(rows.filter((_, j) => j !== i))}
+                      className="press -my-1.5 -mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-bad-wash hover:text-bad"
+                    >
+                      <Icon name="trash" size={19} />
+                    </button>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
-                  {field.columns.map((c) => (
-                    <label key={c.id} className={cx("block min-w-0", c.type !== "number" && "col-span-2 sm:col-span-1", field.columns.length % 2 === 1 && c === field.columns[0] && "sm:col-span-2")}>
+                  {field.columns.map((c) => {
+                    const toned = c.type === "select" && !!c.options?.length && c.options.every((o) => o.tone);
+                    const wideCell = c.type === "textarea" || toned || (field.columns.length % 2 === 1 && c === field.columns[0]);
+                    if (toned)
+                      return (
+                        <div key={c.id} className="col-span-2 min-w-0" role="group" aria-label={c.label}>
+                          <span className="mb-1 block text-[13px] font-medium text-ink-3">
+                            {c.label}
+                            {c.required && <span className="text-accent-ink"> *</span>}
+                          </span>
+                          <RiskPicker options={c.options!} value={row[c.id] ?? ""} onChange={(v) => update(i, c.id, v)} />
+                        </div>
+                      );
+                    return (
+                    <label key={c.id} className={cx("block min-w-0", c.type !== "number" && "col-span-2 sm:col-span-1", wideCell && "sm:col-span-2")}>
                       <span className="mb-1 block text-[13px] font-medium text-ink-3">
                         {c.label}
                         {c.required && <span className="text-accent-ink"> *</span>}
                       </span>
-                      {c.type === "select" || c.type === "person" ? (
-                        <select className="field" value={row[c.id] ?? ""} onChange={(e) => update(i, c.id, e.target.value)}>
+                      {c.type === "textarea" ? (
+                        <GrowingTextarea className="field min-h-[52px]" rows={1} value={row[c.id] ?? ""} aria-required={c.required || undefined} onChange={(e) => update(i, c.id, e.target.value)} />
+                      ) : c.type === "select" || c.type === "person" ? (
+                        <select className="field" value={row[c.id] ?? ""} aria-required={c.required || undefined} onChange={(e) => update(i, c.id, e.target.value)}>
                           <option value="">Choose…</option>
                           {c.type === "select"
                             ? c.options?.map((o) => (
@@ -474,11 +492,13 @@ function TableInput({ field, rows, onChange, env }: { field: TableField; rows: T
                           type={c.type === "date" ? "date" : "text"}
                           inputMode={c.type === "number" ? "decimal" : undefined}
                           value={row[c.id] ?? ""}
+                          aria-required={c.required || undefined}
                           onChange={(e) => update(i, c.id, e.target.value)}
                         />
                       )}
                     </label>
-                  ))}
+                    );
+                  })}
                 </div>
               </li>
             );
@@ -489,6 +509,57 @@ function TableInput({ field, rows, onChange, env }: { field: TableField; rows: T
         {field.addLabel}
       </Button>
     </div>
+  );
+}
+
+/** A textarea that grows with what's typed, so a long hazard or control is never cut off mid-word. */
+export function GrowingTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [props.value]);
+  return <textarea {...props} ref={ref} className={cx(props.className, "resize-none overflow-hidden")} />;
+}
+
+const TONE_ON: Record<string, string> = { ok: "bg-ok text-white", warn: "bg-warn text-white", bad: "bg-bad text-white" };
+const TONE_DOT: Record<string, string> = { ok: "bg-ok", warn: "bg-warn", bad: "bg-bad" };
+
+/** Low / Medium / High as three coloured choices instead of a plain dropdown. */
+function RiskPicker({ options, value, onChange }: { options: { value: string; label: string; tone?: string }[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="grid grid-cols-3 gap-1.5" role="radiogroup">
+      {options.map((o) => {
+        const on = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(on ? "" : o.value)}
+            className={cx(
+              "press inline-flex min-h-[48px] items-center justify-center gap-2 rounded-[12px] text-[15px] font-semibold transition-colors",
+              on ? TONE_ON[o.tone ?? ""] : "bg-surface text-ink-2 shadow-[inset_0_0_0_1px_var(--color-hair-2)]",
+            )}
+          >
+            {!on && <span className={cx("h-2 w-2 rounded-full", TONE_DOT[o.tone ?? ""])} aria-hidden="true" />}
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A read-only coloured badge for a toned option (a step's risk on the record). */
+export function ToneBadge({ tone, children }: { tone?: string; children: React.ReactNode }) {
+  return (
+    <span className={cx("inline-flex h-6 items-center rounded-full px-2.5 text-[12.5px] font-semibold", tone === "bad" ? "bg-bad text-white" : tone === "warn" ? "bg-warn-wash text-[#7a4a05]" : tone === "ok" ? "bg-ok-wash text-ok" : "bg-ink/[0.05] text-ink-3")}>
+      {children}
+    </span>
   );
 }
 
@@ -710,7 +781,7 @@ function MediaInput({ field, ids, env }: { field: Field & { type: "photos" | "fi
           </Button>
         </>
       )}
-      {photo && items.length > 0 && <p className="mt-2 text-[13px] text-ink-4">Compressed on this phone · {fmtBytes(items.reduce((a, b) => a + b.size, 0))} total</p>}
+      {photo && items.length > 0 && <p className="mt-2 text-[13px] text-ink-4">Compressed on this {deviceWord()} · {fmtBytes(items.reduce((a, b) => a + b.size, 0))} total</p>}
     </div>
   );
 }

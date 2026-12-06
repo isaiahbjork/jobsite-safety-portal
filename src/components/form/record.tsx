@@ -7,15 +7,30 @@ import { useApp } from "@/lib/app/store";
 import { COMPANY } from "@/lib/data/seed-directory";
 import type { Attachment, FormValues, Submission, SubmissionVersion } from "@/lib/data/types";
 import { cellText, checklistLabels, computeValue, formatValue, isEmpty, isVisible, type Lookups } from "@/lib/forms/engine";
-import type { ChecklistAnswer, FormTemplate, TableRow } from "@/lib/forms/schema";
+import type { ChecklistAnswer, Field, FormTemplate, TableRow } from "@/lib/forms/schema";
 import { buildFormPdf, downloadBytes, pdfFileName } from "@/lib/pdf/form-pdf";
 import { findTemplate } from "@/lib/forms/templates";
 import { Icon } from "../icons";
 import { cx, fmtBytes } from "../ui";
-import { Thumb } from "./fields";
+import { Thumb, ToneBadge } from "./fields";
 import { getMediaBlob } from "./media";
 
-export function RecordBody({ template, values, attachments, lookups, highlight }: { template: FormTemplate; values: FormValues; attachments: Attachment[]; lookups: Lookups; highlight?: Set<string> }) {
+export function RecordBody({
+  template,
+  values,
+  attachments,
+  lookups,
+  highlight,
+  renderField,
+}: {
+  template: FormTemplate;
+  values: FormValues;
+  attachments: Attachment[];
+  lookups: Lookups;
+  highlight?: Set<string>;
+  /** Render a field some other way (a live list instead of the stored table); undefined keeps the default. */
+  renderField?: (f: Field) => React.ReactNode | undefined;
+}) {
   return (
     <div className="space-y-10">
       {template.sections.map((section) => {
@@ -28,6 +43,8 @@ export function RecordBody({ template, values, attachments, lookups, highlight }
             </h2>
             <dl className="divide-y divide-hair border-y border-hair">
               {fields.map((f) => {
+                const custom = renderField?.(f);
+                if (custom !== undefined) return <div key={f.id}>{custom}</div>;
                 const v = values[f.id];
                 const changed = highlight?.has(f.id);
                 if (f.type === "checklist") {
@@ -72,12 +89,47 @@ export function RecordBody({ template, values, attachments, lookups, highlight }
                 }
                 if (f.type === "table") {
                   const rows = (v as TableRow[]) ?? [];
+                  const cellNode = (c: (typeof f.columns)[number], r: TableRow) => {
+                    const raw = String(r[c.id] ?? "");
+                    const opt = c.type === "select" ? c.options?.find((o) => o.value === raw) : undefined;
+                    if (opt?.tone) return <ToneBadge tone={opt.tone}>{opt.label}</ToneBadge>;
+                    return (
+                      <>
+                        {cellText(c, raw, lookups) || "—"}
+                        {raw && c.unit ? ` ${c.unit}` : ""}
+                      </>
+                    );
+                  };
                   return (
                     <div key={f.id} className={cx("py-3", changed && "bg-sky-wash")}>
                       <dt className="pb-1.5 text-[14px] font-medium text-ink-3">{f.label}</dt>
-                      <dd className="-mx-1 overflow-x-auto">
+                      {/* Phones: each row as a stacked group, so nothing is cut off or hidden off to the side. */}
+                      <dd className="sm:hidden">
                         {rows.length ? (
-                          <table className="w-full min-w-[480px] text-left text-[14px]">
+                          <ol className="divide-y divide-hair">
+                            {rows.map((r, i) => (
+                              <li key={r._id} className="py-2.5 first:pt-0.5">
+                                <div className="label-mono pb-1 text-[11px]">
+                                  {f.columns[0]?.label ?? "Row"} {i + 1}
+                                </div>
+                                <dl className="space-y-1.5">
+                                  {f.columns.map((c) => (
+                                    <div key={c.id} className="grid grid-cols-[88px_minmax(0,1fr)] gap-3 text-[14.5px] leading-snug">
+                                      <dt className="text-ink-3">{c.label}</dt>
+                                      <dd className="min-w-0 break-words whitespace-pre-wrap text-ink">{cellNode(c, r)}</dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                              </li>
+                            ))}
+                          </ol>
+                        ) : (
+                          <span className="text-[15px] text-ink-3">None</span>
+                        )}
+                      </dd>
+                      <dd className="-mx-1 hidden overflow-x-auto sm:block">
+                        {rows.length ? (
+                          <table className="w-full text-left text-[14px]">
                             <thead>
                               <tr className="text-ink-3">
                                 {f.columns.map((c) => (
@@ -90,15 +142,11 @@ export function RecordBody({ template, values, attachments, lookups, highlight }
                             <tbody className="divide-y divide-hair">
                               {rows.map((r) => (
                                 <tr key={r._id}>
-                                  {f.columns.map((c) => {
-                                    const raw = String(r[c.id] ?? "");
-                                    return (
-                                      <td key={c.id} className="px-1 py-1.5 align-top">
-                                        {cellText(c, raw, lookups) || "—"}
-                                        {raw && c.unit ? ` ${c.unit}` : ""}
-                                      </td>
-                                    );
-                                  })}
+                                  {f.columns.map((c) => (
+                                    <td key={c.id} className="px-1 py-1.5 align-top whitespace-pre-wrap">
+                                      {cellNode(c, r)}
+                                    </td>
+                                  ))}
                                 </tr>
                               ))}
                             </tbody>

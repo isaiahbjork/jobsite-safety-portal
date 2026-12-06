@@ -4,7 +4,7 @@
 // signature attests to; the engine voids a signature when those sections change.
 
 import { useMemo, useState } from "react";
-import { eachField, slotShown, validSignatures } from "@/lib/forms/engine";
+import { eachField, isApproval, slotApprovers, slotShown, validSignatures, type ProjectApprovers } from "@/lib/forms/engine";
 import type { FormTemplate, SignatureSlot } from "@/lib/forms/schema";
 import type { Employee, FormValues, Signature, Stroke } from "@/lib/data/types";
 import { uuid } from "@/lib/sync/engine";
@@ -20,11 +20,31 @@ interface Signer {
 
 const WHO_HINT: Record<SignatureSlot["who"], string> = {
   submitter: "You",
-  supervisor: "Supervisor",
+  supervisor: "Superintendent or PM",
+  pm: "Project manager",
   crew: "Each crew member",
   worker: "The worker named",
   any: "Anyone",
 };
+
+/** "Dana Whitfield or Tom Brennan" */
+export function namesOr(ids: string[], name: (id: string) => string) {
+  const n = ids.map(name);
+  return n.length <= 1 ? (n[0] ?? "") : `${n.slice(0, -1).join(", ")} or ${n[n.length - 1]}`;
+}
+
+/** Name on one line; role and the full signing time on the next. The role gives way before the time does. */
+export function SignerLine({ sig }: { sig: Pick<Signature, "signerName" | "signerRole" | "signedAt" | "valid"> }) {
+  return (
+    <>
+      <div className={cx("truncate text-[15px] font-semibold", !sig.valid && "text-ink-3 line-through")}>{sig.signerName}</div>
+      <div className="tnum flex min-w-0 text-[13px] text-ink-3">
+        {sig.signerRole && <span className="min-w-0 truncate">{sig.signerRole}&nbsp;·&nbsp;</span>}
+        <span className="shrink-0 whitespace-nowrap">{fmtDateTime(sig.signedAt)}</span>
+      </div>
+    </>
+  );
+}
 
 export function crewFromValues(template: FormTemplate, values: FormValues): string[] {
   for (const { field } of eachField(template)) if (field.type === "personnel" && Array.isArray(values[field.id])) return values[field.id] as string[];
@@ -39,6 +59,8 @@ export function SignatureSlots({
   submitter,
   employees,
   supervisors,
+  project,
+  filing,
   errors,
   onAdd,
   onRemove,
@@ -52,8 +74,12 @@ export function SignatureSlots({
   /** Whose form this is. Only they sign "submitter" slots; anyone else sees who it's waiting on. */
   submitter: { id: string; name: string };
   employees: Employee[];
-  /** People who can sign supervisor slots on this project. */
+  /** People on the spot who can sign "worker" and "any" slots (the crew plus the job's supervisors). */
   supervisors: string[];
+  /** The project's superintendent and PM, who sign approval slots from their own sign-in. */
+  project?: ProjectApprovers | null;
+  /** A new form being filled in (approvals are sent after it's filed), as opposed to a filed record. */
+  filing?: boolean;
   errors?: Record<string, string>;
   onAdd: (s: Signature) => void;
   onRemove?: (id: string) => void;
@@ -75,7 +101,14 @@ export function SignatureSlots({
         const many = slot.multiple || slot.who === "crew";
         const crewLeft = slot.who === "crew" ? crew.filter((id) => !valid.some((s) => s.signerId === id)) : [];
         const crewSigned = crew.length - crewLeft.length;
-        const elsewhere = slot.who === "submitter" && submitter.id !== me.id;
+        const approval = isApproval(slot);
+        const approvers = approval ? slotApprovers(slot, project, submitter.id) : [];
+        const byName = (id: string) => {
+          const e = employees.find((x) => x.id === id);
+          return e ? `${e.firstName} ${e.lastName}` : id;
+        };
+        // Approvals and the filer's own slot are signed from the signer's own sign-in, never handed over.
+        const elsewhere = (slot.who === "submitter" && submitter.id !== me.id) || (approval && !approvers.includes(me.id));
         const canAdd = !elsewhere && (many ? true : valid.length === 0);
         const error = errors?.[slot.id];
         return (
@@ -86,7 +119,7 @@ export function SignatureSlots({
                 {slot.required && <span className="ml-1 text-accent-ink">*</span>}
               </h3>
               <span className="text-[13.5px] text-ink-3">
-                {many && slot.who === "crew" && crew.length ? `${crewSigned} of ${crew.length} signed` : elsewhere ? submitter.name : WHO_HINT[slot.who]}
+                {many && slot.who === "crew" && crew.length ? `${crewSigned} of ${crew.length} signed` : slot.who === "submitter" && elsewhere ? submitter.name : WHO_HINT[slot.who]}
               </span>
             </div>
             <p className="mt-1 text-[14.5px] leading-snug text-ink-3">“{slot.attestation}”</p>
@@ -99,10 +132,7 @@ export function SignatureSlots({
                       <SignatureImage sig={s} />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className={cx("truncate text-[15px] font-semibold", !s.valid && "text-ink-3 line-through")}>{s.signerName}</div>
-                      <div className="tnum truncate text-[13px] text-ink-3">
-                        {s.signerRole} · {fmtDateTime(s.signedAt)}
-                      </div>
+                      <SignerLine sig={s} />
                       {!s.valid && (
                         <Pill tone="warn" icon="alert" className="mt-1 h-auto min-h-6 py-0.5 whitespace-normal">
                           Void: {s.invalidatedReason?.toLowerCase() ?? "information changed"}
@@ -119,12 +149,27 @@ export function SignatureSlots({
               </ul>
             )}
 
-            {elsewhere && valid.length === 0 && (
+            {elsewhere && valid.length === 0 && !approval && (
               <p className="mt-3 flex gap-2.5 rounded-[12px] bg-ink/[0.04] px-3.5 py-3 text-[14.5px] leading-snug text-ink-2" data-testid="waiting-on-submitter">
                 <Icon name="pen" size={18} className="mt-0.5 shrink-0 text-ink-3" />
                 <span>
                   Waiting on <b>{submitter.name}</b>. Only {submitter.name.split(" ")[0]} can sign this, from their own sign-in. Until then the record shows as needing signatures.
                 </span>
+              </p>
+            )}
+            {elsewhere && valid.length === 0 && approval && (
+              <p className="mt-3 flex gap-2.5 rounded-[12px] bg-ink/[0.04] px-3.5 py-3 text-[14.5px] leading-snug text-ink-2" data-testid={`approval-request-${slot.id}`}>
+                <Icon name="sign" size={18} className="mt-0.5 shrink-0 text-ink-3" />
+                {approvers.length ? (
+                  <span>
+                    {filing ? "Goes to " : "Waiting on "}
+                    <b>{namesOr(approvers, byName)}</b>
+                    {filing ? " when you submit. " : ". "}
+                    {approvers.length > 1 ? "They approve" : `${byName(approvers[0]).split(" ")[0]} approves`} from their own sign-in{filing ? "; the record shows as awaiting approval until then." : "."}
+                  </span>
+                ) : (
+                  <span>No one can approve this yet: the project has no {slot.who === "pm" ? "PM" : "superintendent or PM"} other than the person who filed it. An administrator can set one on the project.</span>
+                )}
               </p>
             )}
             {canAdd && (
@@ -137,7 +182,7 @@ export function SignatureSlots({
                 onClick={() => setSigning({ slot, round: 0 })}
                 data-testid={`sign-${slot.id}`}
               >
-                {valid.length === 0 ? (slot.who === "submitter" ? "Sign" : "Collect signature") : slot.who === "crew" && crewLeft.length ? `Next signer (${crewLeft.length} left)` : "Add signer"}
+                {valid.length === 0 ? (slot.who === "submitter" ? "Sign" : approval ? "Approve and sign" : "Collect signature") : slot.who === "crew" && crewLeft.length ? `Next signer (${crewLeft.length} left)` : "Add signer"}
               </Button>
             )}
             {error && <p className="mt-2 text-[14px] font-medium text-bad">{error}</p>}
@@ -191,13 +236,14 @@ function SignSheet({
 }) {
   const byId = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
   const asSigner = (e: Employee): Signer => ({ id: e.id, name: `${e.firstName} ${e.lastName}`, role: e.title });
+  const self = slot.who === "submitter" || isApproval(slot);
   const choices: Employee[] = useMemo(() => {
-    if (slot.who === "submitter") return [];
-    const ids = slot.who === "crew" ? crew : slot.who === "supervisor" ? supervisors : [...crew, ...supervisors];
+    if (self) return [];
+    const ids = slot.who === "crew" ? crew : [...crew, ...supervisors];
     return [...new Set(ids)].map((id) => byId.get(id)).filter((e): e is Employee => !!e && !signed.includes(e.id));
-  }, [slot, crew, supervisors, byId, signed]);
+  }, [self, slot, crew, supervisors, byId, signed]);
   const [signer, setSigner] = useState<Signer | null>(() =>
-    slot.who === "submitter" ? asSigner(me) : slot.who === "crew" && choices[0] ? asSigner(choices[0]) : choices.length === 1 ? asSigner(choices[0]) : null,
+    self ? asSigner(me) : slot.who === "crew" && choices[0] ? asSigner(choices[0]) : choices.length === 1 ? asSigner(choices[0]) : null,
   );
   const [visitor, setVisitor] = useState("");
   const [strokes, setStrokes] = useState<Stroke[]>([]);
@@ -249,7 +295,7 @@ function SignSheet({
       {/* Phones held sideways: who and what on the left, the pad on the right, so the pad is never below the fold. */}
       <div className="landscape:max-lg:grid landscape:max-lg:grid-cols-[minmax(0,1fr)_auto] landscape:max-lg:items-start landscape:max-lg:gap-x-6">
         <div className="space-y-5 landscape:max-lg:space-y-3">
-          {slot.who !== "submitter" && (
+          {!self && (
             <div>
               <div className="label-mono mb-2">Who is signing</div>
               {choices.length > 0 && (
@@ -281,7 +327,7 @@ function SignSheet({
               )}
               <input
                 className="field"
-                placeholder={choices.length ? "Or type a name (visitor, sub)" : "Signer’s full name"}
+                placeholder={choices.length ? "Not on the list? Visitor or sub’s full name" : "Signer’s full name"}
                 value={visitor}
                 aria-label="Signer name"
                 onChange={(e) => {
@@ -291,7 +337,7 @@ function SignSheet({
               />
             </div>
           )}
-          {slot.who === "submitter" && (
+          {self && (
             <p className="text-[15px] text-ink-2">
               Signing as{" "}
               <b>
@@ -329,7 +375,7 @@ function SignSheet({
             }}
             data-testid="toggle-typed"
           >
-            {typed ? "Draw a signature instead" : "Type your name instead"}
+            {typed ? "Draw the signature instead" : "Sign by typing instead"}
           </button>
           <p className="text-[13px] leading-snug text-ink-4 landscape:max-lg:hidden">The time is set by the app when you sign and can’t be changed. If the signed information is edited later, this signature is voided and has to be collected again.</p>
         </div>

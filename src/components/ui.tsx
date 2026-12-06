@@ -517,6 +517,17 @@ export function Sheet({
 
 /* ---------- formatting helpers ---------- */
 
+/** "phone" on a touch screen, "device" at a desk: for copy about what is kept locally. */
+export function deviceWord() {
+  if (typeof window === "undefined" || !window.matchMedia) return "phone";
+  return window.matchMedia("(pointer: coarse)").matches ? "phone" : "device";
+}
+
+/** "1 form", "2 forms". */
+export function plural(n: number, one: string, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 export function fmtDate(iso: string, opts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" }) {
   const d = iso.length === 10 ? new Date(`${iso}T12:00:00`) : new Date(iso);
   return d.toLocaleDateString("en-US", opts);

@@ -7,7 +7,7 @@ import { ProjectPicker } from "@/components/project-picker";
 import { Screen } from "@/components/shell";
 import { Icon } from "@/components/icons";
 import { SyncBadge, itemState } from "@/components/sync";
-import { Empty, Pill, Spinner, cx, fmtDate, relTime } from "@/components/ui";
+import { Empty, Pill, Spinner, cx, deviceWord, fmtDate, relTime } from "@/components/ui";
 import { beginForm } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import type { Draft, Submission } from "@/lib/data/types";
@@ -176,7 +176,7 @@ function MyForms() {
       {(mine.length > 0 || outbox.length > 0) && (
         <section aria-labelledby="device">
           <h2 id="device" className="label-mono pb-2">
-            On this phone
+            On this {deviceWord()}
           </h2>
           <ul className="divide-y divide-hair border-y border-hair">
             {outbox.map((i) => (

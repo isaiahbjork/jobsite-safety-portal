@@ -16,6 +16,8 @@ const HAIR = rgb(0.85, 0.84, 0.81);
 const ACCENT = rgb(0.95, 0.376, 0.114);
 const OK = rgb(0.09, 0.45, 0.29);
 const BAD = rgb(0.73, 0.22, 0.16);
+const WARN = rgb(0.58, 0.36, 0.02);
+const TONE = { ok: OK, warn: WARN, bad: BAD } as const;
 
 export interface PdfOptions {
   company: string;
@@ -233,7 +235,8 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
         }
         // Real columns: widths by share of the content, numbers narrow.
         const cols = field.columns;
-        const weights = cols.map((c) => (c.type === "number" ? 0.6 : 1.4));
+        const toned = (c: (typeof cols)[number]) => c.type === "select" && !!c.options?.length && c.options.every((o) => o.tone);
+        const weights = cols.map((c) => (c.type === "number" || toned(c) ? 0.6 : c.type === "textarea" ? 1.8 : 1.4));
         const totalW = PAGE.w - M * 2;
         const widths = weights.map((x) => (x / weights.reduce((a, b) => a + b, 0)) * totalW);
         const xs = widths.map((_, i) => M + widths.slice(0, i).reduce((a, b) => a + b, 0));
@@ -251,7 +254,11 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
           const h = Math.max(...cells.map((l) => l.length)) * 12 + 6;
           w.need(h);
           const top = w.y;
-          cells.forEach((lines, i) => lines.forEach((l, k) => w.page.drawText(l, { x: xs[i], y: top - 11 - k * 12, size: 9, font: f.reg, color: INK })));
+          cells.forEach((lines, i) => {
+            // A risk level prints in its colour, bold, like the badge on screen.
+            const tone = toned(cols[i]) ? cols[i].options?.find((o) => o.value === String(r[cols[i].id] ?? ""))?.tone : undefined;
+            lines.forEach((l, k) => w.page.drawText(l, { x: xs[i], y: top - 11 - k * 12, size: 9, font: tone ? f.bold : f.reg, color: tone ? TONE[tone] : INK }));
+          });
           w.y = top - h;
           w.page.drawLine({ start: { x: M, y: w.y }, end: { x: PAGE.w - M, y: w.y }, thickness: 0.4, color: HAIR });
         }

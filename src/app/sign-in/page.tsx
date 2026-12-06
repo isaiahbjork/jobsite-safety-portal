@@ -17,6 +17,8 @@ export default function SignInPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Which field the message is about: an empty email outlines the email, a wrong password the password.
+  const [errorOn, setErrorOn] = useState<"email" | "password" | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
@@ -32,10 +34,14 @@ export default function SignInPage() {
     ev.preventDefault();
     if (!adapter) return;
     if (!email.trim() || !password) {
-      setError(!email.trim() ? "Enter your work email." : "Enter your password.");
+      const on = !email.trim() ? "email" : "password";
+      setError(on === "email" ? "Enter your work email." : "Enter your password.");
+      setErrorOn(on);
+      document.getElementById(on)?.focus();
       return;
     }
     setError(null);
+    setErrorOn(null);
     setBusy("form");
     try {
       const me = await adapter.signIn(email, password);
@@ -43,6 +49,7 @@ export default function SignInPage() {
       router.replace("/home/");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn’t sign in");
+      setErrorOn("password");
       setBusy(null);
     }
   }
@@ -76,6 +83,8 @@ export default function SignInPage() {
             placeholder="name@halvard.test"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            aria-invalid={errorOn === "email" || undefined}
+            aria-describedby={errorOn === "email" ? "signin-error" : undefined}
           />
         </FieldShell>
         <FieldShell
@@ -89,7 +98,8 @@ export default function SignInPage() {
             className="field"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            aria-invalid={error ? true : undefined}
+            aria-invalid={errorOn === "password" || undefined}
+            aria-describedby={errorOn === "password" ? "signin-error" : undefined}
           />
         </FieldShell>
         <div className="-mt-2 flex justify-end">
@@ -98,7 +108,7 @@ export default function SignInPage() {
             </Link>
         </div>
         {error && (
-          <p role="alert" className="flex items-center gap-2 text-[15px] font-medium text-bad">
+          <p role="alert" id="signin-error" className="flex items-center gap-2 text-[15px] font-medium text-bad">
             <Icon name="alert" size={18} /> {error}
           </p>
         )}

@@ -3,18 +3,19 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { ContextBlock } from "@/components/form/context-block";
+import { ActionRow, ActionSheet } from "@/components/actions";
 import { RecordBody, usePdf } from "@/components/form/record";
 import { SignatureImage } from "@/components/form/signature-pad";
-import { SignatureSlots } from "@/components/form/signatures";
+import { SignatureSlots, SignerLine, namesOr } from "@/components/form/signatures";
 import { Icon } from "@/components/icons";
 import { Screen } from "@/components/shell";
-import { Button, Empty, Pill, Spinner, cx, fmtDate, fmtDateTime } from "@/components/ui";
+import { Button, Empty, Pill, Spinner, cx, deviceWord, fmtDate, fmtDateTime } from "@/components/ui";
 import { canReviseRecords } from "@/lib/access";
 import { startRevision } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import type { SignaturePayload } from "@/lib/data/adapter";
-import type { Signature, Submission, SubmissionVersion } from "@/lib/data/types";
-import { slotRequired, slotShown, slotsNeedingSignature } from "@/lib/forms/engine";
+import type { CorrectiveAction, Signature, Submission, SubmissionVersion } from "@/lib/data/types";
+import { actionsTable, awaitingApprovalOnly, isApproval, slotApprovers, slotRequired, slotShown, slotsNeedingSignature } from "@/lib/forms/engine";
 import { findTemplate } from "@/lib/forms/templates";
 import { uuid } from "@/lib/sync/engine";
 
@@ -60,7 +61,14 @@ function View() {
 }
 
 function RecordView({ s, versions, filed }: { s: Submission; versions: SubmissionVersion[]; filed?: boolean }) {
-  const { me, dir, engine, sync, toast, employeeName, topicTitle } = useApp();
+  const { me, dir, engine, sync, toast, employeeName, topicTitle, adapter, syncTick } = useApp();
+  const [actions, setActions] = useState<CorrectiveAction[] | null>(null);
+  const [openAction, setOpenAction] = useState<CorrectiveAction | null>(null);
+  const hasActions = !!actionsTable(findTemplate(s.templateId)!);
+  useEffect(() => {
+    if (!adapter || !hasActions) return;
+    adapter.listActions({ submissionIds: [s.id] }).then(setActions).catch(() => setActions([]));
+  }, [adapter, hasActions, s.id, syncTick]);
   const router = useRouter();
   const template = findTemplate(s.templateId)!;
   const { download } = usePdf();
@@ -74,10 +82,17 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
   if (!me || !dir) return null;
   const project = dir.projects.find((p) => p.id === s.projectId);
   const needs = slotsNeedingSignature(template, [...s.signatures, ...newSigs], s.values);
-  // The submitter's own slot waits for them; anyone else can collect the rest by passing the phone.
-  const theirs = (slot: { who: string }) => slot.who === "submitter" && s.submittedBy !== me.id;
-  const collectable = needs.filter((n) => !theirs(n));
+  // The submitter's own slot waits for them, and approvals wait for the approver: both sign from their own sign-in.
+  // Anyone else can collect the rest by passing the phone.
+  const approversOf = (slot: (typeof needs)[number]) => slotApprovers(slot, project, s.submittedBy);
+  const theirs = (slot: (typeof needs)[number]) => slot.who === "submitter" && s.submittedBy !== me.id;
+  const notMineToApprove = (slot: (typeof needs)[number]) => isApproval(slot) && !approversOf(slot).includes(me.id);
+  const collectable = needs.filter((n) => !theirs(n) && !notMineToApprove(n));
   const waiting = needs.filter(theirs);
+  const approvalsWaiting = needs.filter(notMineToApprove);
+  const myApprovals = collectable.filter(isApproval);
+  const onlyApprovals = collectable.length > 0 && collectable.every(isApproval);
+  const openCount = actions?.filter((a) => a.status === "open").length ?? 0;
   const pendingHere = sync.items.filter((i) => i.status !== "synced" && ((i.payload as { submissionId?: string }).submissionId === s.id || i.refId === s.id));
   const canRevise = canReviseRecords(me) || s.submittedBy === me.id;
   const viewing = shown && shown.version !== s.version ? shown : null;
@@ -98,7 +113,7 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
     await engine.enqueue({ kind: "signature", refId: s.id, label: `${template.name} · signatures`, projectId: s.projectId, payload, idempotencyKey: `sig-${uuid()}` });
     setNewSigs([]);
     setCollecting(false);
-    toast(navigator.onLine ? "Signatures sent" : "Signatures saved on this phone. They send when you have signal.", "ok");
+    toast(navigator.onLine ? "Signatures sent" : `Signatures saved on this ${deviceWord()}. They send when you have signal.`, "ok");
   }
 
   return (
@@ -107,7 +122,7 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
       back={() => (history.length > 1 ? router.back() : router.push("/records/"))}
       wide
     >
-      <div className="mx-auto max-w-[1120px] lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-16">
+      <div className="max-w-[1120px] lg:grid lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-16">
         <div className="min-w-0">
           <header className="pt-2 pb-6">
             <div className="label-mono flex flex-wrap items-center gap-x-2">
@@ -117,11 +132,42 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
             </div>
             <h1 className="mt-2 text-[30px] leading-[1.08] font-semibold tracking-[-0.025em]">{template.name}</h1>
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              {s.status === "complete" ? <Pill tone="ok" icon="check">Complete</Pill> : <Pill tone="warn" icon="pen">Needs signatures</Pill>}
+              {s.status === "complete" ? (
+                <Pill tone="ok" icon="check">Complete</Pill>
+              ) : awaitingApprovalOnly(template, s.signatures, s.values) ? (
+                <Pill tone="warn" icon="sign">Awaiting approval</Pill>
+              ) : (
+                <Pill tone="warn" icon="pen">Needs signatures</Pill>
+              )}
+              {openCount > 0 && <Pill tone="bad">{openCount} open action{openCount === 1 ? "" : "s"}</Pill>}
               <Pill>Version {s.version}</Pill>
               {s.revisedAt && <span className="text-[13.5px] text-ink-3">Revised {fmtDateTime(s.revisedAt)} by {s.revisedByName}</span>}
             </div>
           </header>
+
+          {/* Phones: the record's actions sit under its title, not at the bottom of a long page. */}
+          <div className="mb-6 flex gap-2 lg:hidden">
+            <Button
+              variant="primary"
+              size="lg"
+              icon="download"
+              className="flex-1"
+              loading={pdfBusy}
+              data-testid="download-pdf"
+              onClick={async () => {
+                setPdfBusy(true);
+                await download(s, viewing ?? undefined).catch(() => toast("Couldn’t build the PDF", "bad"));
+                setPdfBusy(false);
+              }}
+            >
+              PDF{viewing ? ` (v${viewing.version})` : ""}
+            </Button>
+            {canRevise && !viewing && (
+              <Button size="lg" icon="edit" className="flex-1" loading={revising} onClick={revise} disabled={pendingHere.length > 0} data-testid="revise">
+                Revise
+              </Button>
+            )}
+          </div>
 
           {filed && !viewing && (
             <div className="mb-6 flex items-start gap-3 rounded-[14px] bg-sky-wash px-4 py-3.5 text-[15px] leading-snug text-[#1d3c8f]" role="status" data-testid="already-filed">
@@ -147,14 +193,44 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
           {pendingHere.length > 0 && (
             <div className="mb-6 flex items-center gap-3 rounded-[14px] bg-warn-wash px-4 py-3 text-[15px] text-[#5f3b03]" role="status">
               <Icon name="device" size={20} />
-              A change to this record is saved on this phone and waiting to sync.
+              A change to this record is saved on this {deviceWord()} and waiting to sync.
             </div>
           )}
 
           <ContextBlock ctx={s.context} wantGps={!!s.context.gps} wantWeather={!!s.context.weather} submittedAt={s.submittedAt} />
 
           <div className="mt-8">
-            <RecordBody template={template} values={values} attachments={viewing?.attachments ?? s.attachments} lookups={lookups} highlight={highlight} />
+            <RecordBody
+              template={template}
+              values={values}
+              attachments={viewing?.attachments ?? s.attachments}
+              lookups={lookups}
+              highlight={highlight}
+              // The current version lists its corrective actions as they stand now, each one tappable.
+              renderField={(f) =>
+                !viewing && hasActions && f.type === "table" && f.actionsForFailed ? (
+                  <div className="py-3" data-testid="record-actions">
+                    <dt className="pb-1 text-[14px] font-medium text-ink-3">
+                      {f.label}
+                      {actions && actions.length > 0 && <span className="tnum ml-2 text-ink-4">{openCount ? `${openCount} open` : "all closed"}</span>}
+                    </dt>
+                    <dd>
+                      {actions === null ? (
+                        <div className="skeleton my-2 h-4 w-2/3" />
+                      ) : actions.length === 0 ? (
+                        <span className="text-[15px] text-ink-3">None</span>
+                      ) : (
+                        <ul className="divide-y divide-hair">
+                          {actions.map((a) => (
+                            <ActionRow key={a.id} a={a} onOpen={setOpenAction} />
+                          ))}
+                        </ul>
+                      )}
+                    </dd>
+                  </div>
+                ) : undefined
+              }
+            />
           </div>
 
           <section className="mt-10" aria-labelledby="sigs">
@@ -169,7 +245,17 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
                   <li key={slot.id} className="py-3.5">
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="text-[15px] font-semibold">{slot.label}</span>
-                      {list.length === 0 && <span className={cx("text-[13.5px]", required ? "font-semibold text-bad" : "text-ink-4")}>{required ? "Required, not signed" : "Not signed"}</span>}
+                      {!list.some((x) => x.valid) && (
+                        <span className={cx("text-right text-[13.5px]", required ? "font-semibold text-bad" : "text-ink-4")}>
+                          {isApproval(slot) && required
+                            ? approversOf(slot).length
+                              ? `Waiting on ${namesOr(approversOf(slot), employeeName)}`
+                              : "No approver on this project"
+                            : required
+                              ? "Required, not signed"
+                              : "Not signed"}
+                        </span>
+                      )}
                     </div>
                     {list.length > 0 && (
                       <ul className="mt-2 space-y-2">
@@ -178,11 +264,8 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
                             <div className="w-[112px] shrink-0 overflow-hidden sm:w-[140px]">
                               <SignatureImage sig={sig} />
                             </div>
-                            <div className="min-w-0">
-                              <div className={cx("text-[15px] font-medium", !sig.valid && "text-ink-3 line-through")}>{sig.signerName}</div>
-                              <div className="tnum text-[13px] text-ink-3">
-                                {sig.signerRole} · {fmtDateTime(sig.signedAt)}
-                              </div>
+                            <div className="min-w-0 flex-1">
+                              <SignerLine sig={sig} />
                               {!sig.valid && (
                                 <div className="mt-0.5 text-[13px] font-semibold text-warn">
                                   Voided {sig.invalidatedAt ? fmtDateTime(sig.invalidatedAt) : ""}: {sig.invalidatedReason?.toLowerCase()}
@@ -202,19 +285,38 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
           {!viewing && (needs.length > 0 || collecting) && (
             <section className="mt-10" aria-labelledby="collect">
               {!collecting ? (
-                <div className="rounded-[16px] bg-accent-wash px-5 py-4">
+                <div className="rounded-[16px] bg-accent-wash px-5 py-4" data-testid={myApprovals.length ? "your-approval" : undefined}>
                   <div id="collect" className="text-[16px] font-semibold text-accent-ink">
-                    {needs.length} signature{needs.length === 1 ? "" : "s"} needed
+                    {onlyApprovals
+                      ? "Your approval is needed"
+                      : collectable.length === 0 && waiting.length === 0 && approvalsWaiting.length > 0
+                        ? "Awaiting approval"
+                        : `${needs.length} signature${needs.length === 1 ? "" : "s"} needed`}
                   </div>
-                  {collectable.length > 0 && <p className="mt-1 text-[15px] text-ink-2">{collectable.map((n) => n.label).join(", ")}. Hand the phone to each signer.</p>}
+                  {onlyApprovals ? (
+                    <p className="mt-1 text-[15px] text-ink-2">
+                      {myApprovals.map((n) => n.label).join(", ")}. Read the record, then sign as yourself. {s.submittedByName} filed it and can’t approve it.
+                    </p>
+                  ) : (
+                    collectable.length > 0 && (
+                      <p className="mt-1 text-[15px] text-ink-2">
+                        {collectable.map((n) => n.label).join(", ")}.{collectable.some((n) => !isApproval(n)) ? " Hand the phone to each signer." : ""}
+                      </p>
+                    )
+                  )}
+                  {approvalsWaiting.map((n) => (
+                    <p key={n.id} className="mt-1 text-[15px] text-ink-2" data-testid="waiting-on-approver">
+                      {n.label}: {approversOf(n).length ? <>waiting on <b>{namesOr(approversOf(n), employeeName)}</b>, who approve{approversOf(n).length === 1 ? "s" : ""} from their own sign-in.</> : "no approver is set on this project. An administrator can set the superintendent and PM."}
+                    </p>
+                  ))}
                   {waiting.length > 0 && (
                     <p className="mt-1 text-[15px] text-ink-2" data-testid="waiting-on-submitter">
                       {waiting.map((n) => n.label).join(", ")}: waiting on <b>{s.submittedByName}</b>, who signs from their own sign-in.
                     </p>
                   )}
                   {collectable.length > 0 && (
-                    <Button variant="primary" size="lg" icon="pen" className="mt-3" onClick={() => setCollecting(true)} data-testid="collect-signatures">
-                      Collect signatures
+                    <Button variant="primary" size="lg" icon={onlyApprovals ? "sign" : "pen"} className="mt-3" onClick={() => setCollecting(true)} data-testid="collect-signatures">
+                      {onlyApprovals ? "Review and approve" : "Collect signatures"}
                     </Button>
                   )}
                 </div>
@@ -231,7 +333,8 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
                     submitter={{ id: s.submittedBy, name: s.submittedByName }}
                     employees={dir.employees}
                     supervisors={supervisors}
-                    only={slotsNeedingSignature(template, s.signatures, s.values).map((x) => x.id)}
+                    project={project}
+                    only={slotsNeedingSignature(template, s.signatures, s.values).filter((x) => !notMineToApprove(x)).map((x) => x.id)}
                     onAdd={(sig) => setNewSigs((l) => [...l, sig])}
                     onRemove={(sid) => setNewSigs((l) => l.filter((x) => x.id !== sid))}
                     removable={(sig) => newSigs.some((x) => x.id === sig.id)}
@@ -252,28 +355,30 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
 
         <aside className="mt-10 lg:mt-0 lg:pt-2">
           <div className="space-y-2 lg:sticky lg:top-6">
-            <Button
-              variant="primary"
-              size="lg"
-              block
-              icon="download"
-              loading={pdfBusy}
-              data-testid="download-pdf"
-              onClick={async () => {
-                setPdfBusy(true);
-                await download(s, viewing ?? undefined).catch(() => toast("Couldn’t build the PDF", "bad"));
-                setPdfBusy(false);
-              }}
-            >
-              Download PDF{viewing ? ` (v${viewing.version})` : ""}
-            </Button>
-            {canRevise && !viewing && (
-              <Button size="lg" block icon="edit" loading={revising} onClick={revise} disabled={pendingHere.length > 0} data-testid="revise">
-                Revise
+            <div className="hidden space-y-2 lg:block">
+              <Button
+                variant="primary"
+                size="lg"
+                block
+                icon="download"
+                loading={pdfBusy}
+                data-testid="download-pdf"
+                onClick={async () => {
+                  setPdfBusy(true);
+                  await download(s, viewing ?? undefined).catch(() => toast("Couldn’t build the PDF", "bad"));
+                  setPdfBusy(false);
+                }}
+              >
+                Download PDF{viewing ? ` (v${viewing.version})` : ""}
               </Button>
-            )}
+              {canRevise && !viewing && (
+                <Button size="lg" block icon="edit" loading={revising} onClick={revise} disabled={pendingHere.length > 0} data-testid="revise">
+                  Revise
+                </Button>
+              )}
+            </div>
 
-            <section className="pt-8" aria-labelledby="history">
+            <section className="lg:pt-8" aria-labelledby="history">
               <h2 id="history" className="label-mono pb-2">
                 History
               </h2>
@@ -317,6 +422,7 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
           </div>
         </aside>
       </div>
+      <ActionSheet action={openAction} onClose={() => setOpenAction(null)} />
     </Screen>
   );
 }

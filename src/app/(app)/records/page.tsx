@@ -2,14 +2,16 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { ActionRow, ActionSheet, ActionStatus, dueText, todayYmd } from "@/components/actions";
 import { usePdf } from "@/components/form/record";
 import { Icon } from "@/components/icons";
 import { Screen } from "@/components/shell";
 import { Button, Chips, Empty, IconButton, Pill, Segmented, Sheet, Spinner, cx, fmtDate } from "@/components/ui";
 import { useApp } from "@/lib/app/store";
-import type { CompletionStatus, RecordQuery, Submission } from "@/lib/data/types";
-import { eachField, formatValueFull, summarize } from "@/lib/forms/engine";
+import type { CompletionStatus, CorrectiveAction, RecordQuery, Submission } from "@/lib/data/types";
+import { actionOverdue, awaitingApprovalOnly, cellText, computeValue, eachField, formatValueFull, summarize, type Lookups } from "@/lib/forms/engine";
+import type { Field, FormTemplate, TableRow } from "@/lib/forms/schema";
 import { TEMPLATES, findTemplate } from "@/lib/forms/templates";
 import { downloadBytes } from "@/lib/pdf/form-pdf";
 
@@ -17,6 +19,8 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const DOW = ["S", "M", "T", "W", "T", "F", "S"];
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** "2026-11" → "Nov 2026" */
+const monthName = (key: string) => `${MONTHS[+key.slice(5, 7) - 1].slice(0, 3)} ${key.slice(0, 4)}`;
 
 interface Filters {
   projectId: string;
@@ -38,6 +42,87 @@ function csvCell(v: string) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+/** A field as a spreadsheet wants it: bare numbers, ISO dates and times, full text for everything else. */
+function exportValue(t: FormTemplate, f: Field, v: unknown, values: Record<string, unknown>, lookups: Lookups): string {
+  switch (f.type) {
+    case "number":
+      return typeof v === "number" && !Number.isNaN(v) ? String(v) : "";
+    case "computed": {
+      const n = computeValue(t, f, values);
+      return n === null ? "" : String(n);
+    }
+    case "date":
+    case "time":
+    case "datetime":
+      return typeof v === "string" ? v : "";
+    case "table":
+      return ((v as TableRow[]) ?? [])
+        .map((r) => f.columns.map((c) => (c.type === "date" || c.type === "number" ? String(r[c.id] ?? "").trim() : cellText(c, r[c.id], lookups))).filter(Boolean).join(" / "))
+        .join("; ");
+    default:
+      return formatValueFull(t, f, v, values, lookups);
+  }
+}
+
+/** The column header for a field, with its unit so the bare numbers under it still say what they are. */
+function exportHeader(f: Field) {
+  const unit = f.type === "number" || f.type === "computed" ? f.unit : undefined;
+  return unit ? `${f.label} (${unit})` : f.label;
+}
+
+/**
+ * Why a search hit matched, when the reason isn't already on the row: the field and a few words either side.
+ * The backend decides what matches; this only finds the words again to show them.
+ */
+function matchSnippet(s: Submission, needle: string, t: FormTemplate | undefined, lookups: Lookups): { label: string; before: string; hit: string; after: string } | null {
+  const q = needle.trim().toLowerCase();
+  if (!q || !t) return null;
+  const onRow = [t.name, s.context.project.name, s.context.project.number, s.submittedByName].join(" ").toLowerCase();
+  if (onRow.includes(q)) return null;
+  const candidates: [string, string][] = [];
+  for (const { field } of eachField(t)) {
+    if (field.type === "info" || field.type === "photos" || field.type === "files") continue;
+    const v = s.values[field.id];
+    if (field.type === "checklist") {
+      const answers = (v as Record<string, { r?: string; note?: string }>) ?? {};
+      for (const item of field.items) if (answers[item.id]?.note) candidates.push([item.label, answers[item.id]!.note!]);
+      continue;
+    }
+    const text = formatValueFull(t, field, v, s.values, lookups);
+    if (text) candidates.push([field.label, text]);
+  }
+  candidates.push(["Signed by", s.signatures.map((g) => g.signerName).join(", ")]);
+  for (const [label, text] of candidates) {
+    const i = text.toLowerCase().indexOf(q);
+    if (i < 0) continue;
+    const start = Math.max(0, i - 36);
+    const end = Math.min(text.length, i + q.length + 48);
+    return { label, before: `${start > 0 ? "…" : ""}${text.slice(start, i)}`, hit: text.slice(i, i + q.length), after: `${text.slice(i + q.length, end)}${end < text.length ? "…" : ""}` };
+  }
+  return null;
+}
+
+function Snippet({ m }: { m: NonNullable<ReturnType<typeof matchSnippet>> }) {
+  return (
+    <span className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-ink-3" data-testid="match-snippet">
+      <span className="font-medium text-ink-2">{m.label}:</span> {m.before}
+      <mark className="rounded-[2px] bg-accent-wash text-ink [box-decoration-break:clone]">{m.hit}</mark>
+      {m.after}
+    </span>
+  );
+}
+
+function StatusPills({ r, open }: { r: Submission; open: number }) {
+  const t = findTemplate(r.templateId);
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      {r.status === "complete" ? <Pill tone="ok">Complete</Pill> : t && awaitingApprovalOnly(t, r.signatures, r.values) ? <Pill tone="warn">Awaiting approval</Pill> : <Pill tone="warn">Needs signatures</Pill>}
+      {open > 0 && <Pill tone="bad">{open} open action{open === 1 ? "" : "s"}</Pill>}
+      {r.version > 1 && <Pill>v{r.version}</Pill>}
+    </span>
+  );
+}
+
 export default function RecordsPage() {
   return (
     <Suspense fallback={null}>
@@ -51,6 +136,9 @@ function readParams(sp: URLSearchParams, today: Date) {
   const list = (k: string) => (sp.get(k) ? sp.get(k)!.split(",") : []);
   const m = sp.get("month")?.match(/^(\d{4})-(\d{2})$/);
   return {
+    view: (sp.get("view") === "actions" ? "actions" : "forms") as "forms" | "actions",
+    state: (["open", "closed", "all"].includes(sp.get("state") ?? "") ? sp.get("state") : "open") as "open" | "closed" | "all",
+    owner: sp.get("owner") ?? "",
     month: m ? { y: +m[1], m: +m[2] - 1 } : { y: today.getFullYear(), m: today.getMonth() },
     day: sp.get("day"),
     f: {
@@ -82,9 +170,35 @@ function Records() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [zip, setZip] = useState<{ done: number; total: number } | null>(null);
   const [text, setText] = useState(init.f.text);
+  const [view, setView] = useState(init.view);
+  const [state, setState] = useState(init.state);
+  const [owner, setOwner] = useState(init.owner);
+  const [facet, setFacet] = useState<string | null>(null);
+  const [openActions, setOpenActions] = useState<Map<string, number>>(new Map());
+  const calRef = useRef<HTMLDivElement>(null);
+
+  // The calendar popover closes on a click outside it or Escape.
+  useEffect(() => {
+    if (!calOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (calRef.current && !calRef.current.contains(e.target as Node)) setCalOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setCalOpen(false);
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [calOpen]);
 
   useEffect(() => {
     const q = new URLSearchParams();
+    if (view === "actions") {
+      q.set("view", "actions");
+      if (state !== "open") q.set("state", state);
+      if (owner) q.set("owner", owner);
+    }
     q.set("month", `${month.y}-${pad(month.m + 1)}`);
     if (day) q.set("day", day);
     if (f.projectId) q.set("project", f.projectId);
@@ -98,7 +212,7 @@ function Records() {
     if (f.text) q.set("q", f.text);
     const next = `?${q.toString()}`;
     if (next !== window.location.search) window.history.replaceState(null, "", `${window.location.pathname}${next}`);
-  }, [month, day, f]);
+  }, [month, day, f, view, state, owner]);
   const { build, download } = usePdf();
   const lookups = useMemo(() => ({ employeeName, topicTitle }), [employeeName, topicTitle]);
 
@@ -126,6 +240,15 @@ function Records() {
     adapter.listSubmissions(q).then(setRows).catch(() => setRows([]));
   }, [adapter, f, syncTick]);
 
+  // Open corrective actions per inspection, so a "Complete" inspection still shows the work it left open.
+  useEffect(() => {
+    if (!adapter) return;
+    adapter
+      .listActions({ status: "open" })
+      .then((list) => setOpenActions(list.reduce((m, a) => m.set(a.submissionId, (m.get(a.submissionId) ?? 0) + 1), new Map<string, number>())))
+      .catch(() => setOpenActions(new Map()));
+  }, [adapter, syncTick]);
+
   const byDay = useMemo(() => {
     const m = new Map<string, Submission[]>();
     for (const r of rows ?? []) m.set(r.formDate, [...(m.get(r.formDate) ?? []), r]);
@@ -133,13 +256,24 @@ function Records() {
   }, [rows]);
 
   const ranged = !!(f.from || f.to);
+  // A search looks through every month; the months it found something in become a facet to narrow it.
+  const searching = !!f.text.trim();
   const monthKey = `${month.y}-${pad(month.m + 1)}`;
+  const facets = useMemo(() => {
+    if (!searching || !rows) return [];
+    const m = new Map<string, number>();
+    for (const r of rows) m.set(r.formDate.slice(0, 7), (m.get(r.formDate.slice(0, 7)) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [searching, rows]);
+  useEffect(() => setFacet(null), [f.text]);
   const list = useMemo(() => {
     if (!rows) return null;
+    if (searching) return facet ? rows.filter((r) => r.formDate.startsWith(facet)) : rows;
     if (day) return rows.filter((r) => r.formDate === day);
     if (ranged) return rows;
     return rows.filter((r) => r.formDate.startsWith(monthKey));
-  }, [rows, day, ranged, monthKey]);
+  }, [rows, day, ranged, monthKey, searching, facet]);
+  const scopeLabel = searching ? (facet ? monthName(facet) : "all time") : day ? fmtDate(day, { month: "short", day: "numeric" }) : ranged ? "this range" : `${MONTHS[month.m]}`;
 
   // Selection only ever covers what's on screen, so the ZIP count matches the archive.
   useEffect(() => {
@@ -196,20 +330,24 @@ function Records() {
 
   /** Every record with its full summary. Filtered to one form type, every field gets its own column, untruncated. */
   function exportCsv(rows: Submission[]) {
-    const head = ["record_id", "form", "project_number", "project", "division", "form_date", "submitted_by", "submitted_at_utc", "submitted_at_local", "status", "version", "revised_by", "revised_at", "summary"];
+    const head = ["record_id", "form", "project_number", "project", "division", "form_date", "submitted_by", "submitted_at_utc", "submitted_at_local", "status", "version", "revised_by", "revised_at", "open_actions", "summary"];
     const kinds = new Set(rows.map((r) => r.templateId));
     const one = kinds.size === 1 ? findTemplate([...kinds][0]) : undefined;
     const fields = one ? eachField(one).map((x) => x.field).filter((f) => f.type !== "info" && f.type !== "photos" && f.type !== "files") : [];
-    const local = (iso: string) => new Date(iso).toLocaleString("en-US", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+    // Local time as a spreadsheet reads it: 2026-12-05 15:12.
+    const local = (iso: string) => {
+      const d = new Date(iso);
+      return `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
     csvDownload(
       [
-        [...head, ...fields.map((f) => f.label)],
+        [...head, ...fields.map(exportHeader)],
         ...rows.map((s) => {
           const t = findTemplate(s.templateId);
           return [
-            s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, dir?.divisions.find((d) => d.id === s.divisionId)?.name ?? "", s.formDate, s.submittedByName, s.submittedAt, local(s.submittedAt), s.status, String(s.version), s.revisedByName ?? "", s.revisedAt ?? "",
+            s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, dir?.divisions.find((d) => d.id === s.divisionId)?.name ?? "", s.formDate, s.submittedByName, s.submittedAt, local(s.submittedAt), s.status, String(s.version), s.revisedByName ?? "", s.revisedAt ?? "", String(openActions.get(s.id) ?? 0),
             t ? summarize(t, s.values, lookups, { full: true }) : "",
-            ...fields.map((f) => (t ? formatValueFull(t, f, s.values[f.id], s.values, lookups) : "")),
+            ...fields.map((f) => (t ? exportValue(t, f, s.values[f.id], s.values, lookups) : "")),
           ];
         }),
       ],
@@ -251,20 +389,60 @@ function Records() {
 
   const years = Array.from({ length: 5 }, (_, i) => today.getFullYear() - 3 + i);
 
+  const pickDay = (d: string) => {
+    setDay(d === day ? null : d);
+    setCalOpen(false);
+  };
+
   return (
     <Screen title="Records" wide>
-      <div className="flex flex-col gap-4 pt-2 pb-6 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h1 className="text-[30px] leading-[1.08] font-semibold tracking-[-0.025em] lg:text-[32px]">Records</h1>
-          <p className="mt-1.5 text-[15px] text-ink-3">Every submitted form you can see, including closed projects.</p>
-        </div>
+      <div className="pt-2">
+        <h1 className="text-[30px] leading-[1.08] font-semibold tracking-[-0.025em] lg:text-[32px]">Records</h1>
+        <p className="mt-1.5 text-[15px] text-ink-3">
+          {view === "forms" ? "Every submitted form you can see, including closed projects." : "Corrective actions from inspections, open and closed."}
+        </p>
+      </div>
+      <div role="tablist" aria-label="Records" className="mt-5 mb-6 flex gap-7 border-b border-hair">
+        {(
+          [
+            ["forms", "Forms"],
+            ["actions", "Corrective actions"],
+          ] as const
+        ).map(([v, label]) => (
+          <button
+            key={v}
+            role="tab"
+            aria-selected={view === v}
+            onClick={() => setView(v)}
+            className={cx(
+              "relative -mb-px h-12 border-b-2 text-[15.5px] font-semibold transition-colors",
+              view === v ? "border-ink text-ink" : "border-transparent text-ink-3 hover:text-ink",
+            )}
+            data-testid={`tab-${v}`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {/* Filter bar */}
       <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
           <Icon name="search" size={20} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-ink-4" />
-          <input className="field pl-11" placeholder="Search project, person or anything written" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search records" type="search" />
+          <input
+            className="field search-field pr-12 pl-11"
+            placeholder={view === "forms" ? "Search every record: project, person or anything written" : "Search actions: issue, person or project"}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            aria-label={view === "forms" ? "Search records" : "Search actions"}
+            type="search"
+            data-testid="records-search"
+          />
+          {text && (
+            <button type="button" onClick={() => setText("")} aria-label="Clear search" className="press absolute top-1/2 right-1.5 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-ink-3 hover:bg-ink/[0.06] hover:text-ink">
+              <Icon name="close" size={18} />
+            </button>
+          )}
         </div>
         <div className="flex gap-2">
           <select className="field min-w-0 flex-1 sm:w-[300px] sm:flex-none" value={f.projectId} onChange={(e) => setF({ ...f, projectId: e.target.value })} aria-label="Project" data-testid="records-project">
@@ -276,210 +454,262 @@ function Records() {
               </option>
             ))}
           </select>
-          <Button size="md" icon="filter" onClick={() => setSheet(true)} className="h-[52px] lg:h-[46px]" data-testid="records-filters">
-            Filters{activeCount ? ` · ${activeCount}` : ""}
-          </Button>
+          {view === "forms" && (
+            <Button size="md" icon="filter" onClick={() => setSheet(true)} className="h-[52px] lg:h-[46px]" data-testid="records-filters">
+              Filters{activeCount ? ` · ${activeCount}` : ""}
+            </Button>
+          )}
         </div>
       </div>
 
-      {activeCount > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {f.divisionIds.map((id) => (
-            <FilterPill key={id} onClear={() => setF({ ...f, divisionIds: f.divisionIds.filter((x) => x !== id) })}>
-              {dir.divisions.find((d) => d.id === id)?.name}
-            </FilterPill>
-          ))}
-          {f.templateIds.map((id) => (
-            <FilterPill key={id} onClear={() => setF({ ...f, templateIds: f.templateIds.filter((x) => x !== id) })}>
-              {findTemplate(id)?.name}
-            </FilterPill>
-          ))}
-          {f.employeeId && <FilterPill onClear={() => setF({ ...f, employeeId: "" })}>{employeeName(f.employeeId)}</FilterPill>}
-          {(f.from || f.to) && (
-            <FilterPill onClear={() => setF({ ...f, from: "", to: "" })}>
-              {f.from ? fmtDate(f.from) : "…"} – {f.to ? fmtDate(f.to) : "…"}
-            </FilterPill>
+      {view === "actions" ? (
+        <ActionsView projectId={f.projectId} text={f.text} state={state} setState={setState} owner={owner} setOwner={setOwner} />
+      ) : (
+        <>
+          {activeCount > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {f.divisionIds.map((id) => (
+                <FilterPill key={id} onClear={() => setF({ ...f, divisionIds: f.divisionIds.filter((x) => x !== id) })}>
+                  {dir.divisions.find((d) => d.id === id)?.name}
+                </FilterPill>
+              ))}
+              {f.templateIds.map((id) => (
+                <FilterPill key={id} onClear={() => setF({ ...f, templateIds: f.templateIds.filter((x) => x !== id) })}>
+                  {findTemplate(id)?.name}
+                </FilterPill>
+              ))}
+              {f.employeeId && <FilterPill onClear={() => setF({ ...f, employeeId: "" })}>{employeeName(f.employeeId)}</FilterPill>}
+              {(f.from || f.to) && (
+                <FilterPill onClear={() => setF({ ...f, from: "", to: "" })}>
+                  {f.from ? fmtDate(f.from) : "…"} – {f.to ? fmtDate(f.to) : "…"}
+                </FilterPill>
+              )}
+              {f.status && <FilterPill onClear={() => setF({ ...f, status: "" })}>{f.status === "complete" ? "Complete" : "Needs signatures"}</FilterPill>}
+              {f.revised && <FilterPill onClear={() => setF({ ...f, revised: "" })}>{f.revised === "revised" ? "Revised" : "Never revised"}</FilterPill>}
+              <button className="h-9 px-2 text-[14px] font-semibold text-ink-3 hover:text-ink" onClick={() => setF({ ...NO_FILTERS, projectId: f.projectId, text: f.text })}>
+                Clear all
+              </button>
+            </div>
           )}
-          {f.status && <FilterPill onClear={() => setF({ ...f, status: "" })}>{f.status === "complete" ? "Complete" : "Needs signatures"}</FilterPill>}
-          {f.revised && <FilterPill onClear={() => setF({ ...f, revised: "" })}>{f.revised === "revised" ? "Revised" : "Never revised"}</FilterPill>}
-          <button className="h-9 px-2 text-[14px] font-semibold text-ink-3 hover:text-ink" onClick={() => setF({ ...NO_FILTERS, projectId: f.projectId, text: f.text })}>
-            Clear all
-          </button>
-        </div>
-      )}
 
-      {/* The calendar sits beside the list only on very wide screens; below that it folds above the list so the
-          table gets the full width. */}
-      <div className="mt-8 2xl:grid 2xl:grid-cols-[320px_minmax(0,1fr)] 2xl:gap-12">
-        {/* Calendar */}
-        <section aria-label="Calendar" className={cx("lg:flex lg:flex-wrap lg:items-center lg:gap-x-3 2xl:block", ranged && "hidden 2xl:block 2xl:opacity-40")}>
-          <div className="flex items-center justify-between gap-2 lg:justify-start 2xl:justify-between">
-            <div className="flex items-center gap-1">
-              <select className="field field-sm min-h-11 w-auto font-semibold" value={month.m} onChange={(e) => (setDay(null), setMonth({ ...month, m: +e.target.value }))} aria-label="Month">
-                {MONTHS.map((m, i) => (
-                  <option key={m} value={i}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-              <select className="field field-sm min-h-11 w-auto" value={month.y} onChange={(e) => (setDay(null), setMonth({ ...month, y: +e.target.value }))} aria-label="Year">
-                {years.map((y) => (
-                  <option key={y}>{y}</option>
-                ))}
-              </select>
-            </div>
-            <div className="flex">
-              <IconButton icon="chev-l" label="Previous month" onClick={() => shiftMonth(-1)} />
-              <IconButton icon="chev-r" label="Next month" onClick={() => shiftMonth(1)} />
-            </div>
-          </div>
-          <div className={cx("lg:order-last lg:w-[420px] 2xl:w-auto", !calOpen && "hidden 2xl:block")}>
-            <MonthGrid y={month.y} m={month.m} byDay={byDay} day={day} onDay={(d) => setDay(d === day ? null : d)} today={ymd(today)} />
-          </div>
-          <button onClick={() => setCalOpen((o) => !o)} className="mt-2 flex h-11 w-full items-center justify-center gap-1.5 rounded-[12px] text-[14.5px] font-semibold text-ink-2 hover:bg-ink/[0.04] lg:mt-0 lg:w-auto lg:justify-start lg:px-3 2xl:hidden" aria-expanded={calOpen}>
-            <Icon name="calendar" size={18} /> {calOpen ? "Hide calendar" : day ? `${fmtDate(day)} · show calendar` : "Pick a day"}
-          </button>
-          {ranged && <p className="mt-3 text-[13.5px] text-ink-3">A date range is set, so the list shows the range instead of the calendar month.</p>}
-        </section>
-
-        {/* List */}
-        <section className="mt-6 min-w-0 2xl:mt-0" aria-labelledby="list-h">
-          <div className="flex min-h-12 items-center justify-between gap-3 border-b border-hair pb-2">
-            <div className="flex items-center gap-3">
-              <RowCheck on={allChecked} onChange={() => setSelected(allChecked ? new Set() : new Set(list?.map((r) => r.id)))} label="Select all shown" />
-              <h2 id="list-h" className="text-[16px] font-semibold">
-                {day ? fmtDate(day, { weekday: "long", month: "long", day: "numeric" }) : ranged ? "Date range" : `${MONTHS[month.m]} ${month.y}`}
-                <span className="tnum ml-2 font-normal text-ink-3">{list ? list.length : ""}</span>
-              </h2>
-            </div>
-            <div className="flex items-center gap-1">
-              {selected.size === 0 && list && list.length > 0 && (
-                <Button size="sm" variant="ghost" icon="download" onClick={() => exportCsv(list)} className="h-11" data-testid="export-csv">
-                  CSV
-                </Button>
-              )}
-              {selected.size === 0 && list && list.some((r) => r.templateId === "daily-report") && (
-                <Button size="sm" variant="ghost" icon="people" onClick={() => exportHours(list)} className="hidden h-11 sm:inline-flex" data-testid="export-hours">
-                  Crew hours
-                </Button>
-              )}
-            </div>
-            {selected.size > 0 && (
-              <div className="fixed inset-x-0 bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-20 flex items-center justify-between gap-2 bg-ink px-5 py-3 text-white lg:static lg:bg-transparent lg:p-0 lg:text-ink">
-                <span className="tnum text-[15px] font-semibold lg:hidden">{selected.size} selected</span>
-                <span className="flex items-center gap-1">
-                  <button className="h-11 px-3 text-[14.5px] font-semibold opacity-80 hover:opacity-100 lg:text-ink-3" onClick={() => setSelected(new Set())}>
-                    Clear
+          {/* The calendar sits beside the list only on very wide screens; below that it opens as a popover
+              anchored under "Pick a day", so the table keeps the full width. */}
+          <div className="mt-8 2xl:grid 2xl:grid-cols-[320px_minmax(0,1fr)] 2xl:gap-12">
+            <section aria-label="Calendar" className={cx((ranged || searching) && "hidden 2xl:block 2xl:opacity-40")}>
+              <div className="flex items-center gap-1 2xl:justify-between">
+                <div className="flex items-center gap-1">
+                  <select className="field field-sm min-h-11 w-auto font-semibold" value={month.m} onChange={(e) => (setDay(null), setMonth({ ...month, m: +e.target.value }))} aria-label="Month">
+                    {MONTHS.map((m, i) => (
+                      <option key={m} value={i}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                  <select className="field field-sm min-h-11 w-auto" value={month.y} onChange={(e) => (setDay(null), setMonth({ ...month, y: +e.target.value }))} aria-label="Year">
+                    {years.map((y) => (
+                      <option key={y}>{y}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="hidden sm:flex">
+                  <IconButton icon="chev-l" label="Previous month" onClick={() => shiftMonth(-1)} />
+                  <IconButton icon="chev-r" label="Next month" onClick={() => shiftMonth(1)} />
+                </div>
+                <div ref={calRef} className="relative ml-auto sm:ml-2 2xl:hidden">
+                  <button
+                    onClick={() => setCalOpen((o) => !o)}
+                    className={cx("press flex h-11 items-center gap-1.5 rounded-full px-3 text-[14.5px] font-semibold", calOpen || day ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/[0.05]")}
+                    aria-expanded={calOpen}
+                    aria-haspopup="dialog"
+                    aria-label={day ? `${fmtDate(day)}, change day` : "Pick a day"}
+                  >
+                    <Icon name="calendar" size={18} />
+                    <span className="hidden sm:inline">{day ? fmtDate(day, { weekday: "short", month: "short", day: "numeric" }) : "Pick a day"}</span>
+                    {day && <span className="sm:hidden">{fmtDate(day)}</span>}
                   </button>
-                  <Button size="sm" variant="accent" icon="archive" onClick={downloadZip} loading={!!zip} data-testid="download-zip" className="h-11">
-                    {zip ? `${zip.done}/${zip.total}` : `ZIP · ${selected.size}`}
-                  </Button>
-                </span>
+                  {calOpen && (
+                    <div role="dialog" aria-label="Pick a day" className="absolute top-full right-0 z-30 mt-2 w-[min(360px,calc(100vw-40px))] rounded-[18px] bg-paper p-4 pt-1 shadow-[var(--shadow-pop)] ring-1 ring-hair sm:left-0 sm:right-auto">
+                      <MonthGrid y={month.y} m={month.m} byDay={byDay} day={day} onDay={pickDay} today={ymd(today)} />
+                      {day && (
+                        <button className="mt-2 h-11 w-full rounded-[12px] text-[14.5px] font-semibold text-ink-2 hover:bg-ink/[0.04]" onClick={() => (setDay(null), setCalOpen(false))}>
+                          Show the whole month
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
-          </div>
+              <div className="hidden 2xl:block">
+                <MonthGrid y={month.y} m={month.m} byDay={byDay} day={day} onDay={(d) => setDay(d === day ? null : d)} today={ymd(today)} />
+              </div>
+              {ranged && <p className="mt-3 hidden text-[13.5px] text-ink-3 2xl:block">A date range is set, so the list shows the range instead of the calendar month.</p>}
+            </section>
 
-          {list === null ? (
-            <div className="flex justify-center py-16 text-ink-4">
-              <Spinner />
-            </div>
-          ) : list.length === 0 ? (
-            <Empty icon="calendar" title="No records here">
-              {day ? "Nothing was filed on this day with these filters." : "Try another month, project or filter."}
-            </Empty>
-          ) : (
-            <>
-              {/* Desktop table */}
-              <table className="hidden w-full table-fixed text-left text-[14.5px] lg:table" data-testid="records-table">
-                <colgroup>
-                  <col className="w-11" />
-                  <col className="w-[68px]" />
-                  <col />
-                  <col className="w-[30%]" />
-                  <col className="w-[190px]" />
-                  <col className="w-12" />
-                </colgroup>
-                <thead>
-                  <tr className="label-mono h-10 [&>th]:font-medium">
-                    <th />
-                    <th>Date</th>
-                    <th>Form</th>
-                    <th>Project · by</th>
-                    <th>Status</th>
-                    <th className="sr-only">PDF</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-hair border-y border-hair">
-                  {list.map((r) => {
-                    const t = findTemplate(r.templateId);
-                    const on = selected.has(r.id);
+            {/* List */}
+            <section className={cx("min-w-0 2xl:mt-0", ranged || searching ? "mt-0" : "mt-5")} aria-labelledby="list-h">
+              {searching && facets.length > 1 && (
+                <div className="-mt-2 mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Narrow the search to a month" data-testid="search-facets">
+                  {[["", rows?.length ?? 0] as [string, number], ...facets].map(([k, n]) => {
+                    const on = (facet ?? "") === k;
                     return (
-                      <tr key={r.id} className={cx("group h-[64px] cursor-pointer hover:bg-surface [&>td]:py-2", on && "bg-surface")} onClick={() => router.push(`/forms/view/?id=${r.id}`)}>
-                        <td onClick={(e) => e.stopPropagation()}>
-                          <RowCheck on={on} onChange={() => toggle(r.id)} label={`Select ${t?.name} ${r.formDate}`} />
-                        </td>
-                        <td className="tnum whitespace-nowrap text-ink-2">{fmtDate(r.formDate)}</td>
-                        <td className="pr-5">
-                          <Link href={`/forms/view/?id=${r.id}`} className="block truncate font-semibold" onClick={(e) => e.stopPropagation()}>
-                            {t?.name}
-                          </Link>
-                          <span className="line-clamp-2 text-[13px] leading-snug text-ink-3">{t ? summarize(t, r.values, lookups) : ""}</span>
-                        </td>
-                        <td className="pr-4">
-                          <span className="block truncate">
-                            <span className="font-mono text-[13px] text-ink-3">{r.context.project.number}</span> {r.context.project.name}
-                          </span>
-                          <span className="block truncate text-[13px] text-ink-3">{r.submittedByName}</span>
-                        </td>
-                        <td>
-                          <span className="flex items-center gap-1.5">
-                            {r.status === "complete" ? <Pill tone="ok">Complete</Pill> : <Pill tone="warn">Needs signatures</Pill>}
-                            {r.version > 1 && <Pill>v{r.version}</Pill>}
-                          </span>
-                        </td>
-                        <td className="text-right" onClick={(e) => e.stopPropagation()}>
-                          <IconButton icon="download" label={`Download PDF of ${t?.name} ${r.formDate}`} onClick={() => download(r)} size={40} className="text-ink-3 hover:text-ink" />
-                        </td>
-                      </tr>
+                      <button
+                        key={k || "all"}
+                        onClick={() => setFacet(k || null)}
+                        aria-pressed={on}
+                        className={cx("press inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[14px] font-medium", on ? "bg-ink text-white" : "bg-ink/[0.05] text-ink-2 hover:bg-ink/[0.08]")}
+                      >
+                        {k ? monthName(k) : "All time"} <span className={cx("tnum", on ? "text-white/70" : "text-ink-4")}>{n}</span>
+                      </button>
                     );
                   })}
-                </tbody>
-              </table>
+                </div>
+              )}
+              <div className="flex min-h-12 items-center justify-between gap-2 border-b border-hair pb-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <RowCheck on={allChecked} onChange={() => setSelected(allChecked ? new Set() : new Set(list?.map((r) => r.id)))} label="Select all shown" />
+                  <h2 id="list-h" className="truncate text-[16px] font-semibold whitespace-nowrap">
+                    {searching ? (facet ? `Matches in ${monthName(facet)}` : "Matches, all time") : day ? fmtDate(day, { weekday: "short", month: "short", day: "numeric" }) : ranged ? "Date range" : `${MONTHS[month.m]} ${month.y}`}
+                    <span className="tnum ml-2 font-normal text-ink-3" data-testid="list-count">
+                      {list ? list.length : ""}
+                    </span>
+                  </h2>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {selected.size === 0 && list && list.length > 0 && (
+                    <Button size="sm" variant="ghost" icon="download" onClick={() => exportCsv(list)} className="h-11" data-testid="export-csv">
+                      CSV
+                    </Button>
+                  )}
+                  {selected.size === 0 && list && list.some((r) => r.templateId === "daily-report") && (
+                    <Button size="sm" variant="ghost" icon="people" onClick={() => exportHours(list)} className="hidden h-11 sm:inline-flex" data-testid="export-hours">
+                      Crew hours
+                    </Button>
+                  )}
+                </div>
+                {selected.size > 0 && (
+                  <div className="fixed inset-x-0 bottom-[calc(var(--nav-h)+var(--safe-bottom))] z-20 flex items-center justify-between gap-2 bg-ink px-5 py-3 text-white lg:static lg:bg-transparent lg:p-0 lg:text-ink">
+                    <span className="tnum text-[15px] font-semibold lg:hidden">{selected.size} selected</span>
+                    <span className="flex items-center gap-1">
+                      <button className="h-11 px-3 text-[14.5px] font-semibold opacity-80 hover:opacity-100 lg:text-ink-3" onClick={() => setSelected(new Set())}>
+                        Clear
+                      </button>
+                      <Button size="sm" variant="accent" icon="archive" onClick={downloadZip} loading={!!zip} data-testid="download-zip" className="h-11">
+                        {zip ? `${zip.done}/${zip.total}` : `ZIP · ${selected.size}`}
+                      </Button>
+                    </span>
+                  </div>
+                )}
+              </div>
 
-              {/* Phone list */}
-              <ul className="divide-y divide-hair border-b border-hair lg:hidden">
-                {list.map((r) => {
-                  const t = findTemplate(r.templateId);
-                  const on = selected.has(r.id);
-                  return (
-                    <li key={r.id} className="flex items-center gap-3">
-                      <RowCheck on={on} onChange={() => toggle(r.id)} label={`Select ${t?.name} ${r.formDate}`} />
-                      <Link href={`/forms/view/?id=${r.id}`} className="flex min-h-[72px] min-w-0 flex-1 items-center gap-3 py-3" data-testid="record-row">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-[16px] font-semibold">{t?.name}</span>
-                            {r.status === "needs_signatures" && (
-                              <span className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-semibold text-warn">
-                                <span className="h-2 w-2 rounded-full bg-warn" aria-hidden="true" />
-                                Signatures
+              {list === null ? (
+                <div className="flex justify-center py-16 text-ink-4">
+                  <Spinner />
+                </div>
+              ) : list.length === 0 ? (
+                <Empty icon={searching ? "search" : "calendar"} title={searching ? "Nothing matches" : "No records here"}>
+                  {searching ? "No record mentions that, in any month. Try fewer words or another spelling." : day ? "Nothing was filed on this day with these filters." : "Try another month, project or filter."}
+                </Empty>
+              ) : (
+                <>
+                  {/* Desktop table */}
+                  <table className="hidden w-full table-fixed text-left text-[14.5px] lg:table" data-testid="records-table">
+                    <colgroup>
+                      <col className="w-11" />
+                      <col className="w-[76px]" />
+                      <col />
+                      <col className="w-[30%]" />
+                      <col className="w-[200px]" />
+                      <col className="w-12" />
+                    </colgroup>
+                    <thead>
+                      <tr className="label-mono h-10 [&>th]:font-medium">
+                        <th />
+                        <th>Date</th>
+                        <th>Form</th>
+                        <th>Project · by</th>
+                        <th>Status</th>
+                        <th className="sr-only">PDF</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-hair border-y border-hair">
+                      {list.map((r) => {
+                        const t = findTemplate(r.templateId);
+                        const on = selected.has(r.id);
+                        const m = searching ? matchSnippet(r, f.text, t, lookups) : null;
+                        return (
+                          <tr key={r.id} className={cx("group h-[64px] cursor-pointer hover:bg-surface [&>td]:py-2", on && "bg-surface")} onClick={() => router.push(`/forms/view/?id=${r.id}`)}>
+                            <td onClick={(e) => e.stopPropagation()}>
+                              <RowCheck on={on} onChange={() => toggle(r.id)} label={`Select ${t?.name} ${r.formDate}`} />
+                            </td>
+                            <td className="tnum align-top whitespace-nowrap text-ink-2 [&]:pt-3">
+                              {fmtDate(r.formDate)}
+                              {searching && <span className="block text-[12.5px] text-ink-4">{r.formDate.slice(0, 4)}</span>}
+                            </td>
+                            <td className="pr-5">
+                              <Link href={`/forms/view/?id=${r.id}`} className="block truncate font-semibold" onClick={(e) => e.stopPropagation()}>
+                                {t?.name}
+                              </Link>
+                              <span className="line-clamp-2 text-[13px] leading-snug text-ink-3">{t ? summarize(t, r.values, lookups) : ""}</span>
+                              {m && <Snippet m={m} />}
+                            </td>
+                            <td className="pr-4">
+                              <span className="block truncate">
+                                <span className="font-mono text-[13px] text-ink-3">{r.context.project.number}</span> {r.context.project.name}
                               </span>
-                            )}
-                          </div>
-                          <div className="truncate text-[13.5px] text-ink-3">
-                            <span className="tnum">{fmtDate(r.formDate)}</span> · <span className="font-mono text-[12.5px]">{r.context.project.number}</span> · {r.submittedByName}
-                          </div>
-                        </div>
-                        {r.version > 1 && <Pill>v{r.version}</Pill>}
-                        <Icon name="chev-r" size={20} className="shrink-0 text-ink-4" />
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-        </section>
-      </div>
+                              <span className="block truncate text-[13px] text-ink-3">{r.submittedByName}</span>
+                            </td>
+                            <td>
+                              <StatusPills r={r} open={openActions.get(r.id) ?? 0} />
+                            </td>
+                            <td className="text-right" onClick={(e) => e.stopPropagation()}>
+                              <IconButton icon="download" label={`Download PDF of ${t?.name} ${r.formDate}`} onClick={() => download(r)} size={40} className="text-ink-3 hover:text-ink" />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+
+                  {/* Phone list */}
+                  <ul className="divide-y divide-hair border-b border-hair lg:hidden">
+                    {list.map((r) => {
+                      const t = findTemplate(r.templateId);
+                      const on = selected.has(r.id);
+                      const open = openActions.get(r.id) ?? 0;
+                      const m = searching ? matchSnippet(r, f.text, t, lookups) : null;
+                      return (
+                        <li key={r.id} className="flex items-center gap-3">
+                          <RowCheck on={on} onChange={() => toggle(r.id)} label={`Select ${t?.name} ${r.formDate}`} />
+                          <Link href={`/forms/view/?id=${r.id}`} className="flex min-h-[72px] min-w-0 flex-1 items-center gap-3 py-3" data-testid="record-row">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-[16px] font-semibold">{t?.name}</span>
+                                {r.status === "needs_signatures" && (
+                                  <span className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-semibold text-warn">
+                                    <span className="h-2 w-2 rounded-full bg-warn" aria-hidden="true" />
+                                    {t && awaitingApprovalOnly(t, r.signatures, r.values) ? "Approval" : "Signatures"}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="truncate text-[13.5px] text-ink-3">
+                                <span className="tnum">{fmtDate(r.formDate, searching ? { month: "short", day: "numeric", year: "numeric" } : undefined)}</span> · <span className="font-mono text-[12.5px]">{r.context.project.number}</span> · {r.submittedByName}
+                              </div>
+                              {open > 0 && <div className="text-[13px] font-semibold text-bad">{open} open action{open === 1 ? "" : "s"}</div>}
+                              {m && <Snippet m={m} />}
+                            </div>
+                            {r.version > 1 && <Pill>v{r.version}</Pill>}
+                            <Icon name="chev-r" size={20} className="shrink-0 text-ink-4" />
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </section>
+          </div>
+        </>
+      )}
 
       <Sheet
         open={sheet}
@@ -491,8 +721,8 @@ function Records() {
             <Button block size="lg" onClick={() => setF({ ...NO_FILTERS, projectId: f.projectId, text: f.text })}>
               Reset
             </Button>
-            <Button block size="lg" variant="primary" onClick={() => setSheet(false)}>
-              Show {rows?.length ?? ""} records
+            <Button block size="lg" variant="primary" onClick={() => setSheet(false)} data-testid="filters-show">
+              {list === null ? "Show records" : `Show ${list.length} ${list.length === 1 ? "record" : "records"}${scopeLabel === "all time" || scopeLabel === "this range" ? "" : ` · ${scopeLabel}`}`}
             </Button>
           </div>
         }
@@ -559,6 +789,145 @@ function Records() {
       return n;
     });
   }
+}
+
+/** Corrective actions as a list of their own: open first, overdue in red, each one opens its sheet. */
+function ActionsView({
+  projectId,
+  text,
+  state,
+  setState,
+  owner,
+  setOwner,
+}: {
+  projectId: string;
+  text: string;
+  state: "open" | "closed" | "all";
+  setState: (s: "open" | "closed" | "all") => void;
+  owner: string;
+  setOwner: (o: string) => void;
+}) {
+  const { adapter, syncTick, me, employeeName } = useApp();
+  const [list, setList] = useState<CorrectiveAction[] | null>(null);
+  const [openAction, setOpenAction] = useState<CorrectiveAction | null>(null);
+  useEffect(() => {
+    if (!adapter) return;
+    setList(null);
+    adapter
+      .listActions({ status: state === "all" ? undefined : state, projectIds: projectId ? [projectId] : undefined })
+      .then(setList)
+      .catch(() => setList([]));
+  }, [adapter, state, projectId, syncTick]);
+  const needle = text.trim().toLowerCase();
+  const owners = useMemo(() => [...new Set((list ?? []).map((a) => a.ownerId).filter((x): x is string => !!x))].sort((a, b) => employeeName(a).localeCompare(employeeName(b))), [list, employeeName]);
+  const shown = (list ?? []).filter(
+    (a) =>
+      (!owner || (owner === "me" ? a.ownerId === me?.id : a.ownerId === owner)) &&
+      (!needle || [a.issue, a.note, a.projectNumber, a.projectName, a.ownerId ? employeeName(a.ownerId) : "", a.closeNote ?? "", a.createdByName].join(" ").toLowerCase().includes(needle)),
+  );
+  const today = todayYmd();
+  const overdue = shown.filter((a) => actionOverdue(a, today)).length;
+  return (
+    <>
+      <div className="mt-6 flex flex-wrap items-center gap-2">
+        <Segmented
+          name="Action status"
+          size="md"
+          value={state}
+          onChange={(v) => setState(v as typeof state)}
+          options={[
+            { value: "open", label: "Open" },
+            { value: "closed", label: "Closed" },
+            { value: "all", label: "All" },
+          ]}
+        />
+        <select className="field field-sm min-h-11 w-auto min-w-0 flex-1 sm:flex-none" value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Assigned to" data-testid="actions-owner">
+          <option value="">Anyone</option>
+          <option value="me">Assigned to me</option>
+          {owners
+            .filter((id) => id !== me?.id)
+            .map((id) => (
+              <option key={id} value={id}>
+                {employeeName(id)}
+              </option>
+            ))}
+        </select>
+      </div>
+
+      <div className="mt-6 flex min-h-12 items-center gap-3 border-b border-hair pb-2">
+        <h2 className="text-[16px] font-semibold" data-testid="actions-heading">
+          {state === "open" ? "Open actions" : state === "closed" ? "Closed actions" : "All actions"}
+          <span className="tnum ml-2 font-normal text-ink-3">{list ? shown.length : ""}</span>
+        </h2>
+        {overdue > 0 && <span className="tnum text-[14px] font-semibold text-bad">{overdue} overdue</span>}
+      </div>
+
+      {list === null ? (
+        <div className="flex justify-center py-16 text-ink-4">
+          <Spinner />
+        </div>
+      ) : shown.length === 0 ? (
+        <Empty icon="check" title={state === "open" ? "Nothing open" : "No actions here"}>
+          {state === "open" ? "Every corrective action on these projects is closed." : "Try another project, person or status."}
+        </Empty>
+      ) : (
+        <>
+          <table className="hidden w-full table-fixed text-left text-[14.5px] lg:table" data-testid="actions-table">
+            <colgroup>
+              <col className="w-[104px]" />
+              <col />
+              <col className="w-[24%]" />
+              <col className="w-[170px]" />
+              <col className="w-[120px]" />
+            </colgroup>
+            <thead>
+              <tr className="label-mono h-10 [&>th]:font-medium">
+                <th>Due</th>
+                <th>Issue</th>
+                <th>Project</th>
+                <th>Assigned to</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-hair border-y border-hair">
+              {shown.map((a) => {
+                const late = actionOverdue(a, today);
+                return (
+                  <tr key={a.id} className="h-[64px] cursor-pointer hover:bg-surface [&>td]:py-2.5" onClick={() => setOpenAction(a)} data-testid="action-tr">
+                    <td className={cx("tnum align-top whitespace-nowrap [&]:pt-3", late ? "font-semibold text-bad" : "text-ink-2")}>{a.due ? fmtDate(a.due) : "—"}</td>
+                    <td className="pr-5">
+                      <button className="line-clamp-2 text-left leading-snug font-semibold" onClick={(e) => (e.stopPropagation(), setOpenAction(a))}>
+                        {a.issue}
+                      </button>
+                      <span className="block truncate text-[13px] text-ink-3">
+                        {findTemplate(a.templateId)?.name} · {fmtDate(a.formDate)} · {a.createdByName}
+                      </span>
+                    </td>
+                    <td className="pr-4">
+                      <span className="block truncate">
+                        <span className="font-mono text-[13px] text-ink-3">{a.projectNumber}</span> {a.projectName}
+                      </span>
+                    </td>
+                    <td className="truncate pr-3">{a.ownerId ? employeeName(a.ownerId) : "—"}</td>
+                    <td>
+                      <ActionStatus a={a} />
+                      {a.status === "closed" && <span className="tnum mt-0.5 block text-[12.5px] text-ink-3">{dueText(a)}</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <ul className="divide-y divide-hair border-b border-hair lg:hidden">
+            {shown.map((a) => (
+              <ActionRow key={a.id} a={a} onOpen={setOpenAction} />
+            ))}
+          </ul>
+        </>
+      )}
+      <ActionSheet action={openAction} onClose={() => setOpenAction(null)} />
+    </>
+  );
 }
 
 function MonthGrid({ y, m, byDay, day, onDay, today }: { y: number; m: number; byDay: Map<string, Submission[]>; day: string | null; onDay: (d: string) => void; today: string }) {

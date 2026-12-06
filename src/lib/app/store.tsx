@@ -101,6 +101,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           for (const id of ids) await blobs.delete(id);
         }
         if (item.kind === "revision") await drafts.delete(item.refId);
+        if (item.kind === "action") for (const id of (item.payload as { mediaIds?: string[] }).mediaIds ?? []) await blobs.delete(id);
         setSyncTick((t) => t + 1);
       });
       setEngine(eng);

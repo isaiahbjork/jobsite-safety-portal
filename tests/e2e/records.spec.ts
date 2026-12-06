@@ -6,7 +6,8 @@ test("records: calendar by project, filters, bulk ZIP", async ({ page }) => {
   await page.goto("records/");
   // The calendar folds above the list below 1536 px; open it.
   if ((page.viewportSize()?.width ?? 1440) < 1536) await page.getByRole("button", { name: /Pick a day/ }).click();
-  await expect(page.getByTestId("calendar")).toBeVisible();
+  await expect(page.getByTestId("calendar").filter({ visible: true })).toBeVisible();
+  await page.keyboard.press("Escape"); // the popover closes; the 2xl calendar stays put
   const project = page.getByTestId("records-project");
   await project.selectOption((await project.locator("option", { hasText: "25-114" }).getAttribute("value"))!);
   const rows = isPhone(page) ? page.getByTestId("record-row") : page.getByTestId("records-table").locator("tbody tr");
@@ -28,7 +29,7 @@ test("revision: diff, history and forced re-signing", async ({ page }) => {
   await page.goto("forms/?tab=mine");
   // Find a submitted daily report and revise the work description.
   await page.getByTestId("sent-row").filter({ hasText: "Daily Report" }).first().click();
-  await page.getByTestId("revise").click();
+  await page.getByTestId("revise").filter({ visible: true }).click();
   await page.waitForURL(/forms\/fill/);
   const what = page.getByLabel("What got done today");
   await what.fill(`${await what.inputValue()} Corrected after walk-through.`);
@@ -73,7 +74,7 @@ test("someone else's revision waits on the person who filed it to re-sign", asyn
   const rows = isPhone(page) ? page.getByTestId("record-row") : page.getByTestId("records-table").locator("tbody tr");
   await rows.filter({ hasText: "Daily Report" }).first().click();
   await page.waitForURL(/forms\/view/);
-  await page.getByTestId("revise").click();
+  await page.getByTestId("revise").filter({ visible: true }).click();
   await page.waitForURL(/forms\/fill/);
   // The admin sees whose slot it is, and gets no way to sign it.
   const what = page.getByLabel("What got done today");

@@ -63,7 +63,7 @@ test("drafts stay private to the person who started them on a shared phone", asy
   await page.waitForURL(/sign-in/);
   await page.getByTestId("as-foreman").click();
   await page.waitForURL(/home/);
-  await expect(page.getByText("On this phone")).toHaveCount(0);
+  await expect(page.getByText(/On this (phone|device)/)).toHaveCount(0);
   await page.goto(url);
-  await expect(page.getByText("This draft isn’t on this phone")).toBeVisible();
+  await expect(page.getByText(/This draft isn’t on this (phone|device)/)).toBeVisible();
 });

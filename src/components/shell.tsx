@@ -9,7 +9,7 @@ import { useApp } from "@/lib/app/store";
 import type { Tile } from "@/lib/data/types";
 import { Icon, Mark, Wordmark } from "./icons";
 import { SyncIndicator } from "./sync";
-import { Button, Sheet, Spinner, cx } from "./ui";
+import { Button, Sheet, Spinner, cx, deviceWord, plural } from "./ui";
 import { drafts as draftStore } from "@/lib/device/db";
 
 interface NavItem {
@@ -242,7 +242,8 @@ export function Screen({
     return () => window.removeEventListener("scroll", on);
   }, []);
   const onBack = typeof back === "function" ? back : back ? () => router.push(back) : null;
-  const width = wide ? "max-w-[1400px]" : "max-w-[880px]";
+  // One left edge for every screen: narrow pages keep a reading width but start where wide ones do.
+  const width = "max-w-[1400px]";
   return (
     <>
       <header className={cx("sticky top-0 z-20 bg-paper pt-[var(--safe-top)] transition-shadow lg:static lg:pt-0", scrolled && "shadow-[0_1px_0_var(--color-hair)] lg:shadow-none")}>
@@ -273,12 +274,12 @@ export function Screen({
         {!sync.online && (
           <div className="flex min-h-9 items-center justify-center gap-2 bg-ink px-4 py-1.5 text-center text-[13.5px] font-medium text-white lg:hidden" role="status" data-testid="offline-banner">
             <Icon name="cloud-off" size={16} />
-            Offline · forms save on this phone
+            Offline · forms save on this {deviceWord()}
           </div>
         )}
       </header>
       <main id="main" tabIndex={-1} className={cx("mx-auto w-full overflow-x-clip outline-none", bleed ? "" : "px-5 lg:px-10", width, "pb-10")}>
-        {children}
+        {wide ? children : <div className="max-w-[880px]">{children}</div>}
       </main>
     </>
   );
@@ -315,7 +316,7 @@ function SignOutSheet() {
       }
     >
       <p className="text-[15.5px] leading-relaxed text-ink-2">
-        {[drafts ? `${drafts} draft${drafts === 1 ? "" : "s"}` : "", unsent ? `${unsent} form${unsent === 1 ? "" : "s"} waiting to send` : ""].filter(Boolean).join(" and ")} stay on this phone, private to you. They send the next time you sign in here with signal. Anyone else who signs in on this phone won’t see them.
+        {[drafts ? plural(drafts, "draft") : "", unsent ? `${plural(unsent, "form")} waiting to send` : ""].filter(Boolean).join(" and ")} {(drafts ?? 0) + unsent === 1 ? "stays" : "stay"} on this {deviceWord()}, private to you. {(drafts ?? 0) + unsent === 1 ? "It sends" : "They send"} the next time you sign in here with signal. Anyone else who signs in on this {deviceWord()} won’t see {(drafts ?? 0) + unsent === 1 ? "it" : "them"}.
       </p>
     </Sheet>
   );

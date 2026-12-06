@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useApp } from "@/lib/app/store";
 import { describeItem, type OutboxItem } from "@/lib/sync/engine";
 import { Icon } from "./icons";
-import { Button, Empty, Sheet, Spinner, cx, relTime } from "./ui";
+import { Button, Empty, Sheet, Spinner, cx, deviceWord, relTime } from "./ui";
 
 export type SyncState = "saved" | "syncing" | "synced" | "failed" | "draft";
 
@@ -91,9 +91,15 @@ export function OutboxSheet({ open, onClose }: { open: boolean; onClose: () => v
       onClose={onClose}
       title="Sync"
       footer={
-        <Button variant="primary" block size="lg" icon="refresh" onClick={() => engine?.flush("manual")} disabled={!sync.online || (!sync.pending && !sync.failed)}>
-          {sync.online ? "Sync now" : "Waiting for signal"}
-        </Button>
+        sync.online ? (
+          <Button variant="primary" block size="lg" icon="refresh" onClick={() => engine?.flush("manual")} disabled={!sync.pending && !sync.failed}>
+            Sync now
+          </Button>
+        ) : (
+          <p className="flex min-h-[52px] items-center justify-center gap-2 text-[15px] font-medium text-ink-3" role="status" data-testid="sync-waiting">
+            <Icon name="cloud-off" size={19} /> Waiting for signal. Everything sends by itself.
+          </p>
+        )
       }
     >
       <div className="mb-4 flex items-center gap-3 rounded-[14px] bg-surface px-4 py-3.5 shadow-[0_0_0_1px_var(--color-hair)]">
@@ -105,7 +111,7 @@ export function OutboxSheet({ open, onClose }: { open: boolean; onClose: () => v
               ? sync.lastSyncedAt
                 ? `Last sync ${relTime(sync.lastSyncedAt)}`
                 : "Nothing to send"
-              : "Forms are saved on this phone and send themselves when you’re back in range."}
+              : `Forms are saved on this ${deviceWord()} and send themselves when you’re back in range.`}
           </div>
         </div>
       </div>
@@ -120,7 +126,7 @@ export function OutboxSheet({ open, onClose }: { open: boolean; onClose: () => v
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[15.5px] font-semibold">{i.label}</div>
                 <div className="tnum truncate text-[13.5px] text-ink-3">
-                  {i.kind === "revision" ? "Revision · " : i.kind === "signature" ? "Signatures · " : ""}
+                  {i.kind === "revision" ? "Revision · " : i.kind === "signature" ? "Signatures · " : i.kind === "action" ? "Corrective action · " : ""}
                   {i.status === "synced" && i.syncedAt ? `Sent ${relTime(i.syncedAt)}` : `Saved ${relTime(i.createdAt)}`}
                   {i.attempts > 0 && i.status !== "synced" ? ` · ${i.attempts} ${i.attempts === 1 ? "try" : "tries"}` : ""}
                 </div>

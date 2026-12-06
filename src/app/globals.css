@@ -261,3 +261,11 @@ select.field-sm {
 .pb-safe {
   padding-bottom: var(--safe-bottom);
 }
+
+/* Search boxes draw their own clear button. */
+.search-field::-webkit-search-cancel-button,
+.search-field::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
