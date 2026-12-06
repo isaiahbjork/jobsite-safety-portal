@@ -4,6 +4,8 @@ A mobile-first employee portal for a commercial construction company of about 80
 safety forms on their phones, with or without signal; office staff search, review, revise and download the
 records. It installs to the home screen as a PWA.
 
+![Signing in as the administrator, the office home, searching every record for "crane", then a crane lift plan down to its signatures](docs/walkthrough.gif)
+
 **Live:** https://isaiahbjork.github.io/jobsite-safety-portal/ · pick any role on the sign-in screen
 (password for every test account: `hardhat`).
 
@@ -196,6 +198,16 @@ corrective action closed with a note and a photo without changing the inspection
 snippets, and a PM's home that counts only his jobs. CI runs typecheck, unit and RLS tests on every push; the Pages workflow builds, runs the
 Playwright suite and deploys.
 
+## Performance
+
+Lighthouse 12.8, mobile, on the live sign-in page (measured 2026-12-06, median of three runs):
+
+| Performance | Accessibility | Best practices | SEO | LCP | TBT | CLS |
+|---|---|---|---|---|---|---|
+| 97 | 100 | 100 | 60 | 2.5 s | 70 ms | 0 |
+
+SEO is 60 because the portal sends `noindex` on purpose: it's a company's internal tool, not a page to rank.
+
 ## Running it
 
 ```bash
@@ -234,3 +246,5 @@ More: [docs/PROPOSAL_NOTES.md](docs/PROPOSAL_NOTES.md).
   enforced in the app and the in-browser backend.
 - Notifications on incidents, approvals and assigned corrective actions (email or push) are the next items on the
   roadmap, not built yet; they already show on the approver's and the assignee's home.
+
+Designed and built by [Isaiah Bjorklund](https://isaiahbjork.com).

@@ -9,11 +9,29 @@ const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "sw
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono", display: "swap" });
 
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+// Link previews need absolute URLs; set NEXT_PUBLIC_SITE_URL when the portal moves to its own domain.
+const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://isaiahbjork.github.io";
+const DESCRIPTION = "Safety forms, permits and records for Halvard Construction crews and office staff.";
+const OG_IMAGE = {
+  url: `${SITE}${BASE}/og.jpg`,
+  width: 1200,
+  height: 630,
+  alt: "Halvard Field office home: daily reports filed, incidents, open corrective actions and signatures owed",
+};
 
 export const metadata: Metadata = {
   title: { default: "Halvard Field", template: "%s · Halvard Field" },
-  description: "Safety forms, permits and records for Halvard Construction crews and office staff.",
+  description: DESCRIPTION,
   applicationName: "Halvard Field",
+  openGraph: {
+    type: "website",
+    siteName: "Halvard Field",
+    title: "Halvard Field",
+    description: DESCRIPTION,
+    url: `${SITE}${BASE}/`,
+    images: [OG_IMAGE],
+  },
+  twitter: { card: "summary_large_image", images: [OG_IMAGE.url] },
   manifest: `${BASE}/manifest.webmanifest`,
   icons: {
     icon: [
