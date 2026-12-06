@@ -441,7 +441,8 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
         const failed = t.sections.flatMap((s) => s.fields).flatMap((f) =>
           f.type === "checklist" ? f.items.filter((it) => (values[f.id] as Record<string, ChecklistAnswer>)[it.id]?.r === "fail").map((it) => ({ key: `${f.id}.${it.id}`, label: it.label })) : [],
         );
-        const recent = (end.getTime() - date.getTime()) / 86_400_000 < 4;
+        // The latest weekly inspection keeps its open actions whatever day of the week the data is seeded on.
+        const recent = (end.getTime() - date.getTime()) / 86_400_000 < 8;
         values.corrective = failed.map((x, k) => {
           const fixedNow = chance(0.6);
           const due = new Date(date.getTime() + (fixedNow ? 0 : pick([1, 2, 3, 5])) * 86_400_000);
@@ -749,8 +750,14 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
   }
 
   // Approvals: the project's superintendent (or the PM, when the superintendent filed it) approved older records
-  // from their own sign-in within a day. The last three days are still waiting, so approvers have requests on their home.
-  const approvalCut = ymd(new Date(end.getTime() - 3 * 86400_000));
+  // from their own sign-in within a day. The last three workdays are still waiting, so approvers have requests on their home.
+  // Three workdays back, so a Monday still has Thursday's and Friday's records waiting.
+  const cutDate = new Date(end);
+  for (let n = 0; n < 3; ) {
+    cutDate.setDate(cutDate.getDate() - 1);
+    if (cutDate.getDay() !== 0 && cutDate.getDay() !== 6) n++;
+  }
+  const approvalCut = ymd(cutDate);
   for (const s of submissions) {
     const t = getTemplate(s.templateId);
     const project = projects.find((p) => p.id === s.projectId)!;
