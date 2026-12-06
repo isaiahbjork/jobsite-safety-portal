@@ -6,6 +6,10 @@ records. It installs to the home screen as a PWA.
 
 ![Signing in as the administrator, the office home, searching every record for "crane", then a crane lift plan down to its signatures](docs/walkthrough.gif)
 
+**Case study (70 s)** · click the frame to play
+
+[![Halvard Field case study video, 70 seconds](docs/case-study-poster.jpg)](https://isaiahbjork.github.io/jobsite-safety-portal/case-study.mp4)
+
 **Live:** https://isaiahbjork.github.io/jobsite-safety-portal/ · pick any role on the sign-in screen
 (password for every test account: `hardhat`).
 
