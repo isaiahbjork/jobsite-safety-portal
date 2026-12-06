@@ -13,14 +13,14 @@ export const PPE_OPTIONS: Option[] = [
 ];
 
 const RISK: Option[] = [
-  { value: "low", label: "Low" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
+  { value: "low", label: "Low", tone: "ok" },
+  { value: "medium", label: "Medium", tone: "warn" },
+  { value: "high", label: "High", tone: "bad" },
 ];
 
 export const jha: FormTemplate = {
   id: "jha",
-  version: 3,
+  version: 4,
   code: "JHA",
   name: "Job Hazard Analysis",
   category: "planning",
@@ -38,6 +38,15 @@ export const jha: FormTemplate = {
         { id: "location", type: "text", label: "Location on site", half: true },
         { id: "equipment", type: "text", label: "Tools and equipment", half: true },
         { id: "ppe", type: "multiselect", label: "PPE required", options: PPE_OPTIONS, required: true },
+        {
+          id: "crew",
+          type: "personnel",
+          label: "Crew on this task",
+          help: "Everyone assigned to the job is listed. Untick anyone not doing this task; each person signs the review below.",
+          prefillAssigned: true,
+          required: true,
+          minCount: 1,
+        },
       ],
     },
     {
@@ -53,11 +62,12 @@ export const jha: FormTemplate = {
           required: true,
           columns: [
             { id: "step", label: "Step", type: "text", required: true },
-            { id: "hazards", label: "Hazards", type: "text", required: true },
-            { id: "controls", label: "Controls", type: "text", required: true },
-            { id: "risk", label: "Risk", type: "select", options: RISK },
+            { id: "hazards", label: "Hazards", type: "textarea", required: true },
+            { id: "controls", label: "Controls", type: "textarea", required: true },
+            { id: "risk", label: "Risk", type: "select", options: RISK, required: true },
           ],
         },
+        { id: "hazard_photos", type: "photos", label: "Hazard photos", help: "The work area, the edge, the load: whatever the crew should see before starting.", max: 8 },
         {
           id: "permits",
           type: "multiselect",
@@ -76,14 +86,14 @@ export const jha: FormTemplate = {
   ],
   signatures: [
     { id: "preparer", label: "Prepared by", who: "submitter", required: true, covers: "all", attestation: "I prepared this analysis for the task above." },
-    { id: "crew", label: "Crew review", who: "crew", multiple: true, covers: "all", attestation: "I reviewed these hazards and controls before starting." },
-    { id: "supervisor", label: "Supervisor approval", who: "supervisor", covers: "all", attestation: "The controls are adequate for this task." },
+    { id: "crew", label: "Crew review", who: "crew", multiple: true, required: true, covers: "all", attestation: "I reviewed these hazards and controls before starting." },
+    { id: "supervisor", label: "Supervisor approval", who: "supervisor", required: true, covers: "all", attestation: "The controls are adequate for this task." },
   ],
 };
 
 export const preTaskPlan: FormTemplate = {
   id: "pre-task-plan",
-  version: 4,
+  version: 5,
   code: "PTP",
   name: "Pre Task Plan",
   category: "planning",
@@ -106,8 +116,8 @@ export const preTaskPlan: FormTemplate = {
           required: true,
           columns: [
             { id: "task", label: "Task", type: "text", required: true },
-            { id: "hazards", label: "Hazards", type: "text", required: true },
-            { id: "controls", label: "Controls", type: "text", required: true },
+            { id: "hazards", label: "Hazards", type: "textarea", required: true },
+            { id: "controls", label: "Controls", type: "textarea", required: true },
           ],
         },
         { id: "ppe", type: "multiselect", label: "PPE for today", options: PPE_OPTIONS, required: true },
@@ -149,7 +159,7 @@ export const preTaskPlan: FormTemplate = {
 
 export const craneLift: FormTemplate = {
   id: "crane-lift",
-  version: 4,
+  version: 5,
   code: "CLP",
   name: "Crane Lift / Pick Plan",
   category: "permit",
@@ -235,6 +245,6 @@ export const craneLift: FormTemplate = {
     { id: "supervisor", label: "Lift supervisor", who: "submitter", required: true, covers: "all", attestation: "This lift is planned within the crane’s rated capacity." },
     { id: "operator", label: "Crane operator", who: "worker", required: true, covers: ["load", "site"], attestation: "I reviewed the load chart and conditions." },
     { id: "rigger", label: "Rigger / signal person", who: "worker", required: true, covers: ["load", "site"], attestation: "I inspected the rigging for this load." },
-    { id: "pm", label: "PM sign-off (critical lift)", who: "supervisor", requiredWhenWarn: "capacity_used", covers: "all", attestation: "I reviewed this critical lift plan and the pre-lift meeting, and approve it." },
+    { id: "pm", label: "PM sign-off (critical lift)", who: "pm", requiredWhenWarn: "capacity_used", covers: "all", attestation: "I reviewed this critical lift plan and the pre-lift meeting, and approve it." },
   ],
 };

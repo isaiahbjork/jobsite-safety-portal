@@ -5,7 +5,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type { RoleTileMatrix } from "../../access";
 import type { PackedBlob } from "../../idb-blob";
-import type { Division, Employee, LibraryDocument, Project, Submission, SubmissionVersion, ToolboxTopic } from "../types";
+import type { CorrectiveAction, Division, Employee, LibraryDocument, Project, Submission, SubmissionVersion, ToolboxTopic } from "../types";
 
 export interface Credential {
   email: string;
@@ -37,6 +37,7 @@ interface ServerSchema extends DBSchema {
   docBlobs: { key: string; value: Blob | PackedBlob };
   submissions: { key: string; value: Submission; indexes: { byIdem: string; byProject: string; byDate: string } };
   versions: { key: string; value: SubmissionVersion; indexes: { bySubmission: string } };
+  actions: { key: string; value: CorrectiveAction; indexes: { bySubmission: string; byOwner: string } };
   media: { key: string; value: { id: string; blob: Blob | PackedBlob; name: string; mimeType: string } };
   credentials: { key: string; value: Credential };
   resetTokens: { key: string; value: ResetToken };
@@ -48,8 +49,15 @@ export type ServerDb = IDBPDatabase<ServerSchema>;
 let dbp: Promise<ServerDb> | null = null;
 
 export function serverDb() {
-  dbp ??= openDB<ServerSchema>(SERVER_DB, 1, {
-    upgrade(db) {
+  dbp ??= openDB<ServerSchema>(SERVER_DB, 2, {
+    upgrade(db, oldVersion) {
+      if (oldVersion < 2) {
+        // v2: corrective actions as their own records.
+        const actions = db.createObjectStore("actions", { keyPath: "id" });
+        actions.createIndex("bySubmission", "submissionId");
+        actions.createIndex("byOwner", "ownerId");
+      }
+      if (oldVersion >= 1) return;
       db.createObjectStore("meta");
       db.createObjectStore("employees", { keyPath: "id" });
       db.createObjectStore("divisions", { keyPath: "id" });

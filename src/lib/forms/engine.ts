@@ -1,7 +1,7 @@
 // The form engine: pure functions over a template and its values. No React, no storage,
 // so the same code validates in the browser, in tests and (ported) in a database function.
 
-import type { CompletionStatus, FieldChange, FormValues, Signature } from "../data/types";
+import type { Attachment, CompletionStatus, CorrectiveAction, FieldChange, FormValues, Signature, Submission } from "../data/types";
 import type {
   ChecklistAnswer,
   ChecklistField,
@@ -261,7 +261,7 @@ export function validateField(field: Field, value: unknown): string | null {
       if (field.minRows && rows.length < field.minRows) return `Add at least ${field.minRows}`;
       for (const row of rows)
         for (const col of field.columns)
-          if (col.required && !String(row[col.id] ?? "").trim()) return `Fill in ${col.label.toLowerCase()} on every row`;
+          if (col.required && !String(row[col.id] ?? "").trim()) return `Fill in “${col.label}” on every row`;
       return null;
     }
     default:
@@ -307,12 +307,39 @@ export function slotShown(template: FormTemplate, slot: SignatureSlot, values: F
   return !slot.requiredWhenWarn || slotRequired(template, slot, values) || signatures.some((s) => s.slot === slot.id);
 }
 
+/* ---------- approvals ---------- */
+
+/** The project roles an approval slot resolves to. */
+export interface ProjectApprovers {
+  superintendentId: string | null;
+  pmId: string | null;
+}
+
+/** Approval slots are signed by the project's superintendent or PM, from their own sign-in. */
+export function isApproval(slot: Pick<SignatureSlot, "who">) {
+  return slot.who === "supervisor" || slot.who === "pm";
+}
+
+/** Who can sign an approval slot on this project: never the person who filed the form. */
+export function slotApprovers(slot: Pick<SignatureSlot, "who">, project: ProjectApprovers | null | undefined, submittedBy: string): string[] {
+  if (!project || !isApproval(slot)) return [];
+  const ids = slot.who === "pm" ? [project.pmId] : [project.superintendentId, project.pmId];
+  return [...new Set(ids.filter((x): x is string => !!x))].filter((id) => id !== submittedBy);
+}
+
+/** "the project's superintendent or PM" / "the project's PM", for messages. */
+export function approverRole(slot: Pick<SignatureSlot, "who">) {
+  return slot.who === "pm" ? "the project’s PM" : "the project’s superintendent or PM";
+}
+
 export interface SignerContext {
   /** The person the record belongs to. Only they sign "submitter" slots. */
   submittedBy: string;
   /** The person sending the signature. */
   actorId: string;
   values: FormValues;
+  /** The project's superintendent and PM, who sign approval slots. Without it, approvals are refused. */
+  project?: ProjectApprovers | null;
 }
 
 /** Why this signature can't go in its slot, or null when it can. The same rule runs on the server. */
@@ -321,6 +348,11 @@ export function signerError(template: FormTemplate, sig: Signature, ctx: SignerC
   if (!slot) return `Unknown signature slot ${sig.slot}`;
   if (slot.who === "submitter" && (sig.signerId !== ctx.submittedBy || ctx.actorId !== ctx.submittedBy))
     return `Only the person who filed this form can sign “${slot.label}”`;
+  if (isApproval(slot)) {
+    if (sig.signerId && sig.signerId === ctx.submittedBy) return `You can’t approve a form you filed (“${slot.label}”)`;
+    if (!sig.signerId || !slotApprovers(slot, ctx.project, ctx.submittedBy).includes(sig.signerId)) return `Only ${approverRole(slot)} can sign “${slot.label}”`;
+    if (ctx.actorId !== sig.signerId) return `“${slot.label}” is signed by the approver, from their own sign-in`;
+  }
   if (slot.who === "crew" && sig.signerId && !crewList(template, ctx.values).includes(sig.signerId)) return `${sig.signerName} isn’t on the attendee list`;
   return null;
 }
@@ -381,6 +413,8 @@ export function validate(template: FormTemplate, values: FormValues, signatures:
   }
   const signatureErrors: Record<string, string> = {};
   for (const slot of template.signatures) {
+    // Approvals never hold up a submission: the slot goes to the approver as a request.
+    if (isApproval(slot)) continue;
     const valid = validSignatures(signatures, slot.id);
     const required = slotRequired(template, slot, values);
     if (required && slot.who === "crew") {
@@ -431,7 +465,7 @@ export function progress(template: FormTemplate, values: FormValues, signatures:
   const sections = sectionProgress(template, values);
   const fieldDone = sections.reduce((a, s) => a + s.done, 0);
   const fieldTotal = sections.reduce((a, s) => a + s.total, 0);
-  const sigRequired = template.signatures.filter((s) => slotRequired(template, s, values));
+  const sigRequired = template.signatures.filter((s) => !isApproval(s) && slotRequired(template, s, values));
   const sigDone = sigRequired.filter((s) => validSignatures(signatures, s.id).length > 0).length;
   const done = fieldDone + sigDone;
   const total = fieldTotal + sigRequired.length;
@@ -692,6 +726,86 @@ export function slotsNeedingSignature(template: FormTemplate, signatures: Signat
     const voided = signatures.some((s) => s.slot === slot.id && !s.valid);
     return (slotRequired(template, slot, values) && !valid) || (voided && !valid);
   });
+}
+
+/** Every slot still owed is an approval: the record is filed and waiting on the approver. */
+export function awaitingApprovalOnly(template: FormTemplate, signatures: Signature[], values?: FormValues) {
+  const owed = slotsNeedingSignature(template, signatures, values);
+  return owed.length > 0 && owed.every(isApproval);
+}
+
+/* ---------- corrective actions as records ---------- */
+
+/**
+ * The corrective actions an inspection's table describes, merged with the ones already on file.
+ * New rows become open actions ("Fixed on the spot" rows are filed already closed). Open actions follow
+ * edits to their row; closed ones are history and stay as they are. Open actions whose row was removed go.
+ */
+export function syncActions(
+  template: FormTemplate,
+  s: Pick<Submission, "id" | "templateId" | "formDate" | "projectId" | "divisionId" | "values" | "attachments" | "submittedBy" | "submittedByName" | "submittedAt" | "context">,
+  existing: CorrectiveAction[],
+  now: string,
+  /** Who is filing or revising: they close any row marked "Fixed on the spot". */
+  actor: { id: string; name: string } = { id: s.submittedBy, name: s.submittedByName },
+): { upsert: CorrectiveAction[]; remove: string[] } {
+  const table = actionsTable(template);
+  if (!table) return { upsert: [], remove: [] };
+  const rows = ((s.values[table.id] as TableRow[]) ?? []).filter((r) => String(r[table.actionsForFailed?.issueColumn ?? "issue"] ?? "").trim());
+  const issueCol = table.actionsForFailed?.issueColumn ?? "issue";
+  const byId = new Map(existing.map((a) => [a.id, a]));
+  const upsert: CorrectiveAction[] = [];
+  const evidence = (key: string | null): { note: string; photos: Attachment[] } => {
+    if (!key) return { note: "", photos: [] };
+    const [fid, iid] = key.split(".");
+    const a = ((s.values[fid] as Record<string, ChecklistAnswer>) ?? {})[iid];
+    const ids = new Set(a?.photos ?? []);
+    return { note: a?.note?.trim() ?? "", photos: s.attachments.filter((x) => ids.has(x.id)) };
+  };
+  for (const r of rows) {
+    const id = `${s.id}.${r._id}`;
+    const prev = byId.get(id);
+    const itemKey = r._item || null;
+    const { note, photos } = evidence(itemKey);
+    const fixed = r.status === "fixed" || r.status === "closed";
+    const fields = { issue: String(r[issueCol]).trim(), ownerId: r.owner || null, due: r.due || null, note, photos, itemKey };
+    if (prev && prev.status === "closed") continue;
+    const base: CorrectiveAction = prev
+      ? { ...prev, ...fields }
+      : {
+          id,
+          submissionId: s.id,
+          rowId: r._id,
+          templateId: s.templateId,
+          formDate: s.formDate,
+          projectId: s.projectId,
+          projectNumber: s.context.project.number,
+          projectName: s.context.project.name,
+          divisionId: s.divisionId,
+          ...fields,
+          status: "open",
+          createdAt: now,
+          createdBy: s.submittedBy,
+          createdByName: s.submittedByName,
+          closedAt: null,
+          closedBy: null,
+          closedByName: null,
+          closeNote: null,
+          closePhotos: [],
+        };
+    upsert.push(
+      fixed
+        ? { ...base, status: "closed", closedAt: now, closedBy: actor.id, closedByName: actor.name, closeNote: r.status === "fixed" ? "Fixed on the spot" : "Closed on the inspection" }
+        : base,
+    );
+  }
+  const kept = new Set(rows.map((r) => `${s.id}.${r._id}`));
+  const remove = existing.filter((a) => a.submissionId === s.id && a.status === "open" && !kept.has(a.id)).map((a) => a.id);
+  return { upsert, remove };
+}
+
+export function actionOverdue(a: Pick<CorrectiveAction, "status" | "due">, today: string) {
+  return a.status === "open" && !!a.due && a.due < today;
 }
 
 /* ---------- summaries ---------- */

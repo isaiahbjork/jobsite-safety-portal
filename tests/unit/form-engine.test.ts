@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { TEMPLATES, getTemplate } from "@/lib/forms/templates";
 import {
+  awaitingApprovalOnly,
   completionStatus,
+  slotApprovers,
+  syncActions,
   computeValue,
   diffValues,
   dropRemovedCrew,
@@ -130,7 +133,7 @@ describe("validation", () => {
     const jha = getTemplate("jha");
     expect(validate(jha, { steps: [] }).fieldErrors.steps).toBe("Required");
     expect(validate(jha, { steps: [{ _id: "a", step: "Lift", hazards: "", controls: "Tag lines" }] }).fieldErrors.steps).toBe(
-      "Fill in hazards on every row",
+      "Fill in “Hazards” on every row",
     );
   });
 
@@ -309,7 +312,9 @@ describe("signature integrity and safety rules", () => {
     expect(validate(cl, base, []).fieldErrors.capacity_used).toBeUndefined();
     expect(validate(cl, base, []).signatureErrors.pm).toBeUndefined();
     const critical = { ...base, chart_capacity: 9000 }; // 83 %
-    expect(validate(cl, critical, []).signatureErrors.pm).toMatch(/PM sign-off/);
+    // The PM's sign-off is an approval: it never blocks filing, the record waits on the PM.
+    expect(validate(cl, critical, []).signatureErrors.pm).toBeUndefined();
+    expect(slotsNeedingSignature(cl, [sigFor("supervisor", "s"), sigFor("operator", null), sigFor("rigger", null)], critical).map((x) => x.id)).toEqual(["pm"]);
     expect(completionStatus(cl, [sigFor("supervisor", "s"), sigFor("operator", null), sigFor("rigger", null)], critical)).toBe("needs_signatures");
     expect(completionStatus(cl, [sigFor("supervisor", "s"), sigFor("operator", null), sigFor("rigger", null), sigFor("pm", "p")], critical)).toBe("complete");
     const over = { ...base, chart_capacity: 7000 }; // 107 %
@@ -323,7 +328,7 @@ describe("signature integrity and safety rules", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ _item: "fall_items.edges", status: "open" });
     expect(rows[0].issue).toMatch(/Rail missing at grid C4/);
-    expect(validate(ssi, values, []).fieldErrors.corrective).toMatch(/Fill in assigned to on every row/);
+    expect(validate(ssi, values, []).fieldErrors.corrective).toMatch(/Fill in “Assigned to” on every row/);
     // Deleting the row leaves the item uncovered.
     expect(validate(ssi, { ...values, corrective: [] }, []).fieldErrors.corrective).toMatch(/1 item at risk has no corrective action/);
     // Back to safe: the untouched auto row goes away.
@@ -336,5 +341,84 @@ describe("signature integrity and safety rules", () => {
     const f = dr.sections.flatMap((s) => s.fields).find((x) => x.id === "report_date")!;
     expect(validateField(f, "2999-01-01")).toBe("Can’t be in the future");
     expect(validateField(f, "2020-01-01")).toBeNull();
+  });
+});
+
+describe("approval slots", () => {
+  const jha = getTemplate("jha");
+  const project = { superintendentId: "dana", pmId: "tom" };
+  const approval = (signerId: string | null) => ({ ...sig("supervisor"), signerId });
+  const ctx = (actorId: string, submittedBy = "marcus") => ({ submittedBy, actorId, values: {}, project });
+
+  it("resolve to the project's superintendent or PM, never the person who filed", () => {
+    const slot = jha.signatures.find((s) => s.id === "supervisor")!;
+    expect(slotApprovers(slot, project, "marcus")).toEqual(["dana", "tom"]);
+    expect(slotApprovers(slot, project, "dana")).toEqual(["tom"]);
+    const pm = getTemplate("crane-lift").signatures.find((s) => s.id === "pm")!;
+    expect(slotApprovers(pm, project, "dana")).toEqual(["tom"]);
+    expect(slotApprovers(pm, project, "tom")).toEqual([]);
+  });
+
+  it("refuse the filer, anyone else, a typed name, and a signature collected on someone else's sign-in", () => {
+    expect(signerError(jha, approval("marcus"), ctx("marcus"))).toMatch(/can’t approve a form you filed/);
+    expect(signerError(jha, approval("luis"), ctx("luis"))).toMatch(/superintendent or PM/);
+    expect(signerError(jha, approval(null), ctx("marcus"))).toMatch(/superintendent or PM/);
+    expect(signerError(jha, approval("dana"), ctx("marcus"))).toMatch(/from their own sign-in/);
+    expect(signerError(jha, approval("dana"), ctx("dana"))).toBeNull();
+    expect(signerError(jha, approval("dana"), { ...ctx("dana"), project: undefined })).toMatch(/superintendent or PM/);
+  });
+
+  it("never block filing; the record reads as waiting on the approver", () => {
+    const values = { task: "x", ppe: ["hard_hat"], crew: ["marcus", "ben"], steps: [{ _id: "a", step: "s", hazards: "h", controls: "c", risk: "low" }] };
+    const sigs = [{ ...sig("preparer"), signerId: "marcus" }, { ...sig("crew"), signerId: "ben" }];
+    expect(validate(jha, values, sigs, { submitterId: "marcus" }).signatureErrors.supervisor).toBeUndefined();
+    expect(completionStatus(jha, sigs, values)).toBe("needs_signatures");
+    expect(awaitingApprovalOnly(jha, sigs, values)).toBe(true);
+  });
+});
+
+describe("corrective actions as records", () => {
+  const ssi = getTemplate("site-inspection");
+  const base = {
+    id: "sub-1",
+    templateId: "site-inspection",
+    formDate: "2026-12-02",
+    projectId: "p",
+    divisionId: "d",
+    submittedBy: "dana",
+    submittedByName: "Dana Whitfield",
+    submittedAt: "2026-12-02T17:00:00Z",
+    context: { project: { number: "25-114", name: "Clinic" } } as never,
+    attachments: [{ id: "ph1", fieldId: "fall_items.edges", kind: "photo" as const, name: "a.jpg", mimeType: "image/jpeg", size: 1, takenAt: "" }],
+    values: {
+      fall_items: { edges: { r: "fail", note: "Rail missing at C4", photos: ["ph1"] } },
+      corrective: [
+        { _id: "c1", _item: "fall_items.edges", issue: "Rail at C4", owner: "marcus", due: "2026-12-03", status: "open" },
+        { _id: "c2", issue: "Tag the extinguisher", owner: "ben", due: "2026-12-02", status: "fixed" },
+      ],
+    },
+  };
+
+  it("come from the table: open rows open, fixed rows closed, with the inspector's note and photo", () => {
+    const { upsert, remove } = syncActions(ssi, base, [], "t0");
+    expect(remove).toEqual([]);
+    expect(upsert.map((a) => [a.id, a.status, a.ownerId])).toEqual([
+      ["sub-1.c1", "open", "marcus"],
+      ["sub-1.c2", "closed", "ben"],
+    ]);
+    expect(upsert[0].note).toBe("Rail missing at C4");
+    expect(upsert[0].photos.map((p) => p.id)).toEqual(["ph1"]);
+    expect(upsert[1].closeNote).toBe("Fixed on the spot");
+  });
+
+  it("follow later edits while open, stay put once closed, and go when their row is removed", () => {
+    const first = syncActions(ssi, base, [], "t0").upsert;
+    const closed = first.map((a) => (a.id === "sub-1.c1" ? { ...a, status: "closed" as const, closedAt: "t1", closeNote: "Rail installed" } : a));
+    const edited = { ...base, values: { ...base.values, corrective: [{ ...base.values.corrective[0], owner: "ben" }, { _id: "c3", issue: "New", owner: "ben", due: "2026-12-05", status: "open" }] } };
+    const next = syncActions(ssi, edited, closed, "t2");
+    expect(next.upsert.map((a) => a.id)).toEqual(["sub-1.c3"]); // c1 is closed: untouched
+    const reopened = syncActions(ssi, edited, first, "t2");
+    expect(reopened.upsert.find((a) => a.id === "sub-1.c1")!.ownerId).toBe("ben");
+    expect(syncActions(ssi, { ...base, values: { ...base.values, corrective: [] } }, first, "t3").remove).toEqual(["sub-1.c1"]);
   });
 });

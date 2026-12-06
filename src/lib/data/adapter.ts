@@ -4,6 +4,9 @@
 import type { RoleTileMatrix } from "../access";
 import type { OutboxItem, PushResult } from "../sync/engine";
 import type {
+  ActionQuery,
+  CorrectiveAction,
+  ProjectActivity,
   Division,
   Employee,
   LibraryDocument,
@@ -61,6 +64,17 @@ export interface SignaturePayload {
   signedByName: string;
 }
 
+/** Closing a corrective action: what was done and the "after" photos. The inspection itself is not touched. */
+export interface ActionClosePayload {
+  actionId: string;
+  submissionId: string;
+  note: string;
+  photos: Attachment[];
+  mediaIds: string[];
+  closedBy: string;
+  closedByName: string;
+}
+
 export interface MediaSource {
   get(id: string): Promise<Blob | null>;
 }
@@ -101,6 +115,12 @@ export interface DataAdapter {
   getSubmission(id: string): Promise<Submission | null>;
   listVersions(submissionId: string): Promise<SubmissionVersion[]>;
   mediaBlob(attachmentId: string): Promise<Blob | null>;
+
+  /* corrective actions: visible to their owner, and to anyone who can see the inspection they came from */
+  listActions(q?: ActionQuery): Promise<CorrectiveAction[]>;
+
+  /* Daily Reports and toolbox talks on the projects this person is on, since a date (no record contents) */
+  projectActivity(since: string): Promise<ProjectActivity[]>;
 
   /* sync: push one outbox item; must be idempotent on item.idempotencyKey */
   push(item: OutboxItem, media: MediaSource): Promise<PushResult>;

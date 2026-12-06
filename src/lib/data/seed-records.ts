@@ -2,9 +2,9 @@
 // so the calendar, filters and revision history have something real to work with.
 
 import { getTemplate } from "../forms/templates";
-import { diffValues, invalidateSignatures, completionStatus } from "../forms/engine";
+import { completionStatus, diffValues, invalidateSignatures, isApproval, slotApprovers, slotRequired, syncActions } from "../forms/engine";
 import type { ChecklistAnswer } from "../forms/schema";
-import type { Employee, FormContext, FormValues, Project, Signature, Submission, SubmissionVersion } from "./types";
+import type { CorrectiveAction, Employee, FormContext, FormValues, Project, Signature, Submission, SubmissionVersion } from "./types";
 import { describeWeather } from "../weather-codes";
 
 /* ---------- deterministic randomness ---------- */
@@ -419,7 +419,9 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
             issue: `${x.label}: ${note}`,
             owner: lead.id,
             due: `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`,
-            status: fixedNow ? "fixed" : recent ? "open" : "closed",
+            // Closed later through the action itself (see below), so the inspection still says "open".
+            status: fixedNow ? "fixed" : "open",
+            _closeLater: recent ? "" : "1",
           };
         });
         make(p, "site-inspection", sup, date, 10, values, (at) => [signature("inspector", sup, at)]);
@@ -450,6 +452,7 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
       // Job hazard analyses
       if (chance(0.06)) {
         const j = pick(JHA_TASKS);
+        const jhaCrew = [lead.id, ...crew.filter((e) => e.id !== lead.id && chance(0.5)).map((e) => e.id)];
         make(
           p,
           "jha",
@@ -461,10 +464,13 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
             location: pick(["Roof area B", "L2 east", "Site", "Gym addition"]),
             equipment: pick(["Telehandler, welders", "Core drill, wet vac", "Rolling scaffold, board lift", "Mini excavator, trench box"]),
             ppe: ["hard_hat", "glasses", "hi_vis", "gloves", "boots"],
+            crew: jhaCrew,
             steps: j.steps.map(([step, hazards, controls, risk], k) => ({ _id: `s${k}`, step, hazards, controls, risk })),
+            hazard_photos: [],
             permits: [j.task.includes("steel") ? "hot_work" : "none"],
           },
-          (at) => [signature("preparer", lead, at), ...(sup ? [signature("supervisor", sup, new Date(at.getTime() + 600_000))] : [])],
+          // The supervisor's approval is added below, from the approver's own sign-in.
+          (at) => [signature("preparer", lead, at), ...jhaCrew.filter((id) => id !== lead.id).map((id, k) => signature("crew", emp.get(id)!, new Date(at.getTime() + (k + 1) * 35_000), k + 1))],
         );
       }
 
@@ -706,5 +712,64 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
     });
   }
 
-  return { submissions, versions };
+  // Approvals: the project's superintendent (or the PM, when the superintendent filed it) approved older records
+  // from their own sign-in within a day. The last three days are still waiting, so approvers have requests on their home.
+  const approvalCut = ymd(new Date(end.getTime() - 3 * 86400_000));
+  for (const s of submissions) {
+    const t = getTemplate(s.templateId);
+    const project = projects.find((p) => p.id === s.projectId)!;
+    const added: Signature[] = [];
+    for (const slot of t.signatures) {
+      if (!isApproval(slot) || !slotRequired(t, slot, s.values) || s.formDate >= approvalCut) continue;
+      if (s.signatures.some((g) => g.slot === slot.id && g.valid)) continue;
+      const approver = slotApprovers(slot, project, s.submittedBy)[0];
+      if (!approver) continue;
+      added.push(signature(slot.id, emp.get(approver)!, new Date(new Date(s.submittedAt).getTime() + (2 + rnd() * 20) * 3600_000), 9));
+    }
+    if (!added.length || s.version !== 1) continue;
+    const at = added[0].signedAt;
+    versions.push(
+      { id: `${s.id}-v1`, submissionId: s.id, version: 1, values: s.values, signatures: s.signatures, attachments: s.attachments, editedBy: s.submittedBy, editedByName: s.submittedByName, editedAt: s.submittedAt, reason: "Original submission", changes: [], invalidatedSignatureIds: [] },
+      {
+        id: `${s.id}-v2`,
+        submissionId: s.id,
+        version: 2,
+        values: s.values,
+        signatures: [...s.signatures, ...added],
+        attachments: s.attachments,
+        editedBy: added[0].signerId!,
+        editedByName: added[0].signerName,
+        editedAt: at,
+        reason: `Approved (${added.map((g) => t.signatures.find((x) => x.id === g.slot)!.label).join(", ")})`,
+        changes: [],
+        invalidatedSignatureIds: [],
+      },
+    );
+    s.signatures = [...s.signatures, ...added];
+    s.version = 2;
+    s.status = completionStatus(t, s.signatures, s.values);
+  }
+
+  // Corrective actions are their own records. Older open ones were closed by the person assigned, with a note.
+  const actions: CorrectiveAction[] = [];
+  const FIXES = [
+    "Fixed and walked it with the foreman. Photo of the corrected area attached.",
+    "Done. Crew briefed at the morning huddle.",
+    "Replaced and re-tagged. Checked again at end of shift.",
+    "Corrected; added to Monday’s toolbox talk so it doesn’t come back.",
+  ];
+  for (const s of submissions.filter((x) => x.templateId === "site-inspection")) {
+    const t = getTemplate(s.templateId);
+    const rows = (s.values.corrective as (Record<string, string> & { _id: string })[]) ?? [];
+    const later = new Set(rows.filter((r) => r._closeLater).map((r) => r._id));
+    for (const r of rows) delete r._closeLater;
+    for (const a of syncActions(t, s, [], s.submittedAt).upsert) {
+      if (later.has(a.rowId) && a.ownerId) {
+        const closedAt = new Date(`${a.due ?? s.formDate}T${pad(13 + Math.floor(rnd() * 4))}:${pad(Math.floor(rnd() * 59))}:00`);
+        actions.push({ ...a, status: "closed", closedAt: closedAt.toISOString(), closedBy: a.ownerId, closedByName: name(a.ownerId), closeNote: pick(FIXES) });
+      } else actions.push(a);
+    }
+  }
+
+  return { submissions, versions, actions };
 }

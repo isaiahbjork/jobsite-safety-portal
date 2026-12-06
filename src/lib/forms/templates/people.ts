@@ -82,7 +82,7 @@ const BODY_PARTS = [
 
 export const incident: FormTemplate = {
   id: "incident",
-  version: 5,
+  version: 6,
   code: "IAR",
   name: "Incident / Accident Report",
   category: "incident",
@@ -166,7 +166,7 @@ export const incident: FormTemplate = {
   ],
   signatures: [
     { id: "reporter", label: "Reported by", who: "submitter", required: true, covers: "all", attestation: "This account is accurate to the best of my knowledge." },
-    { id: "supervisor", label: "Supervisor review", who: "supervisor", covers: "all", attestation: "I reviewed this report." },
+    { id: "supervisor", label: "Supervisor review", who: "supervisor", required: true, covers: "all", attestation: "I reviewed this report." },
     { id: "injured", label: "Injured person", who: "worker", covers: ["what", "person"], attestation: "This describes what happened to me." },
   ],
 };

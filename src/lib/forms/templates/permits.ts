@@ -76,7 +76,7 @@ export const hotWork: FormTemplate = {
 
 export const loto: FormTemplate = {
   id: "loto",
-  version: 3,
+  version: 4,
   code: "LOTO",
   name: "Lockout/Tagout",
   category: "permit",
@@ -139,6 +139,6 @@ export const loto: FormTemplate = {
   ],
   signatures: [
     { id: "authorized", label: "Authorized employee", who: "submitter", required: true, covers: ["equipment", "isolation"], attestation: "I applied my lock and verified zero energy." },
-    { id: "supervisor", label: "Supervisor", who: "supervisor", covers: "all", attestation: "Lockout reviewed." },
+    { id: "supervisor", label: "Supervisor review", who: "supervisor", required: true, covers: "all", attestation: "I reviewed this lockout and the isolation points." },
   ],
 };

@@ -393,3 +393,213 @@ describe("storage", () => {
     expect(await as("ezra", async () => (await db.query(`select 1 from storage.objects where bucket_id = 'library'`)).rows.length)).toBe(1);
   });
 });
+
+/* ---------- approvals, corrective actions, project activity ---------- */
+
+const rpcAs = <T,>(who: Who, fn: string, payload: unknown) =>
+  as(who, async () => (await db.query<{ r: T }>(`select public.${fn}($1::jsonb) as r`, [JSON.stringify(payload)])).rows[0].r);
+
+function jhaPayload(key: string, by: Who, signatures: unknown[]) {
+  return {
+    idempotencyKey: key,
+    submission: {
+      id: `sub-${key}`,
+      idempotencyKey: key,
+      templateId: "jha",
+      templateVersion: 4,
+      projectId: "prj-1",
+      divisionId: "div-com",
+      submittedBy: P[by].id,
+      submittedByName: "x",
+      formDate: "2026-11-04",
+      startedAt: "2026-11-04T13:30:00Z",
+      values: {
+        task: "Set steel joists, roof B",
+        ppe: ["hard_hat", "harness"],
+        crew: ["emp-eli", "emp-ezra"],
+        steps: [{ _id: "s1", step: "Rig the bundle", hazards: "Struck-by", controls: "Tag lines, no one under the load", risk: "high" }],
+      },
+      signatures,
+      attachments: [],
+      context: { employee: { id: P[by].id }, project: { id: "prj-1", number: "24-101", name: "Riverside Clinic" }, startedAt: "2026-11-04T13:30:00Z", gps: null, weather: null },
+    },
+  };
+}
+
+function cranePayload(key: string, load: number) {
+  return {
+    idempotencyKey: key,
+    submission: {
+      id: `sub-${key}`,
+      idempotencyKey: key,
+      templateId: "crane-lift",
+      templateVersion: 5,
+      projectId: "prj-1",
+      divisionId: "div-com",
+      submittedBy: "emp-sam",
+      submittedByName: "x",
+      formDate: "2026-11-04",
+      startedAt: "2026-11-04T13:30:00Z",
+      values: {
+        crane: "Grove GMK5150L", operator: "Curt Lassiter", operator_cert: "NCCCO 12345", signal: "Eli Test", load_desc: "RTU-2",
+        load_weight: load, rigging_weight: 500, radius: 55, chart_capacity: 8000, ground: "mats", power_lines: false,
+        precheck: { exclusion: { r: "pass" }, rigging_inspected: { r: "pass" }, taglines: { r: "pass" }, comms: { r: "pass" }, meeting: { r: "pass" } },
+      },
+      signatures: [sig("supervisor", "emp-sam"), { ...sig("operator", "x"), signerId: null }, { ...sig("rigger", "emp-eli") }],
+      attachments: [],
+      context: { employee: { id: "emp-sam" }, project: { id: "prj-1", number: "24-101", name: "Riverside Clinic" }, startedAt: "2026-11-04T13:30:00Z", gps: null, weather: null },
+    },
+  };
+}
+
+describe("approval slots", () => {
+  it("the person filing can't approve their own form", async () => {
+    const e = await errorOf(submit("eli", jhaPayload("k-jha-self", "eli", [sig("preparer", "emp-eli"), sig("crew", "emp-ezra"), sig("supervisor", "emp-eli")])));
+    expect(e.message).toMatch(/can't approve a form you filed/);
+  });
+
+  it("an approval is signed by the project's approver, as themselves, never by a typed name", async () => {
+    const asSam = await errorOf(submit("eli", jhaPayload("k-jha-sam", "eli", [sig("preparer", "emp-eli"), sig("crew", "emp-ezra"), sig("supervisor", "emp-sam")])));
+    expect(asSam.message).toMatch(/signed by the approver, from their own sign-in/);
+    const crewMate = await errorOf(submit("eli", jhaPayload("k-jha-ezra", "eli", [sig("preparer", "emp-eli"), sig("crew", "emp-ezra"), sig("supervisor", "emp-ezra")])));
+    expect(crewMate.message).toMatch(/Only the project's superintendent or PM/);
+    const typed = await errorOf(submit("eli", jhaPayload("k-jha-typed", "eli", [sig("preparer", "emp-eli"), sig("crew", "emp-ezra"), { ...sig("supervisor", "Visitor"), signerId: null }])));
+    expect(typed.message).toMatch(/Only the project's superintendent or PM/);
+  });
+
+  it("an approval doesn't hold up filing: the record waits on the approver, who signs once", async () => {
+    await submit("eli", jhaPayload("k-jha-ok", "eli", [sig("preparer", "emp-eli"), sig("crew", "emp-ezra")]));
+    const status = async () => (await db.query<{ status: string }>(`select status from public.submissions where id = 'sub-k-jha-ok'`)).rows[0].status;
+    expect(await status()).toBe("needs_signatures");
+
+    const ezra = await errorOf(rpcAs("ezra", "add_signatures", { idempotencyKey: "ap-1", submissionId: "sub-k-jha-ok", signatures: [sig("supervisor", "emp-ezra")] }));
+    expect(ezra.message).toMatch(/not found|Only the project's/);
+    await rpcAs("sam", "add_signatures", { idempotencyKey: "ap-2", submissionId: "sub-k-jha-ok", signatures: [sig("supervisor", "emp-sam")] });
+    expect(await status()).toBe("complete");
+    const v = await db.query<{ reason: string; edited_by: string }>(`select reason, edited_by from public.submission_versions where submission_id = 'sub-k-jha-ok' order by version desc limit 1`);
+    expect(v.rows[0]).toEqual({ reason: "Approved (Supervisor approval)", edited_by: "emp-sam" });
+
+    const again = await errorOf(rpcAs("paula", "add_signatures", { idempotencyKey: "ap-3", submissionId: "sub-k-jha-ok", signatures: [sig("supervisor", "emp-paula")] }));
+    expect(again.message).toMatch(/already signed/);
+    expect(again.code).toBe("PT409");
+  });
+
+  it("a critical lift needs the PM's own sign-off, and a pick over chart capacity is refused", async () => {
+    await submit("sam", cranePayload("k-crane-87", 6500)); // (6500 + 500) / 8000 = 87.5 %
+    const row = async () => (await db.query<{ status: string }>(`select status from public.submissions where id = 'sub-k-crane-87'`)).rows[0].status;
+    expect(await row()).toBe("needs_signatures");
+    const notPm = await errorOf(rpcAs("eli", "add_signatures", { idempotencyKey: "pm-1", submissionId: "sub-k-crane-87", signatures: [sig("pm", "emp-eli")] }));
+    expect(notPm.message).toMatch(/not found|Only the project's PM/);
+    await rpcAs("paula", "add_signatures", { idempotencyKey: "pm-2", submissionId: "sub-k-crane-87", signatures: [sig("pm", "emp-paula")] });
+    expect(await row()).toBe("complete");
+
+    const over = await errorOf(submit("sam", cranePayload("k-crane-125", 9500))); // 125 %
+    expect(over.message).toMatch(/Over the crane’s chart capacity/);
+    await submit("sam", cranePayload("k-crane-50", 3500)); // 50 %: no PM sign-off needed
+    expect((await db.query<{ status: string }>(`select status from public.submissions where id = 'sub-k-crane-50'`)).rows[0].status).toBe("complete");
+  });
+});
+
+describe("corrective actions", () => {
+  const checklist = (fail?: string) =>
+    Object.fromEntries(
+      ["housekeeping", "fall", "access", "electrical", "excavation", "ppe", "fire", "equipment"].map((s) => [`${s}_items`, s === "housekeeping" && fail ? { walkways: { r: "fail", note: fail } } : { x: { r: "pass" } }]),
+    );
+  const inspection = (key: string, rows: unknown[]) => ({
+    idempotencyKey: key,
+    submission: {
+      id: `sub-${key}`,
+      idempotencyKey: key,
+      templateId: "site-inspection",
+      templateVersion: 7,
+      projectId: "prj-1",
+      divisionId: "div-com",
+      submittedBy: "emp-sam",
+      submittedByName: "x",
+      formDate: "2026-11-04",
+      startedAt: "2026-11-04T13:30:00Z",
+      values: { ...checklist("Stair 2 blocked by drywall carts"), corrective: rows },
+      signatures: [sig("inspector", "emp-sam")],
+      attachments: [],
+      context: { employee: { id: "emp-sam" }, project: { id: "prj-1", number: "24-101", name: "Riverside Clinic" }, startedAt: "2026-11-04T13:30:00Z", gps: null, weather: null },
+    },
+  });
+  const rows = [
+    { _id: "c1", _item: "housekeeping_items.walkways", issue: "Walkways clear: stair 2 blocked", owner: "emp-eli", due: "2026-11-05", status: "open" },
+    { _id: "c2", issue: "Extinguisher tag out of date", owner: "emp-ezra", due: "2026-11-04", status: "fixed" },
+  ];
+  const actionsSeenBy = (who: Who) =>
+    as(who, async () => (await db.query<{ id: string; status: string }>(`select id, status from public.corrective_actions order by id`)).rows);
+
+  beforeAll(async () => {
+    await submit("sam", inspection("k-insp", rows));
+  });
+
+  it("filing an inspection creates one action per row; fixed-on-the-spot rows are filed closed", async () => {
+    const all = await actionsSeenBy("sam");
+    expect(all).toEqual([
+      { id: "sub-k-insp.c1", status: "open" },
+      { id: "sub-k-insp.c2", status: "closed" },
+    ]);
+    const c1 = await db.query<{ note: string; owner_id: string; close_note: string | null }>(`select note, owner_id, close_note from public.corrective_actions where id = 'sub-k-insp.c1'`);
+    expect(c1.rows[0]).toEqual({ note: "Stair 2 blocked by drywall carts", owner_id: "emp-eli", close_note: null });
+  });
+
+  it("the person assigned sees their action without seeing the inspection; others don't", async () => {
+    expect((await actionsSeenBy("eli")).map((a) => a.id)).toEqual(["sub-k-insp.c1"]);
+    expect(await visibleIds("eli")).not.toContain("sub-k-insp");
+    expect((await actionsSeenBy("ezra")).map((a) => a.id)).toEqual(["sub-k-insp.c2"]);
+    expect(await actionsSeenBy("owen")).toEqual([]);
+  });
+
+  it("someone else can't close it; the person assigned closes it once, idempotently, without touching the inspection", async () => {
+    const before = await db.query<{ version: number; status: string; signatures: unknown[] }>(`select version, status, signatures from public.submissions where id = 'sub-k-insp'`);
+    const ezra = await errorOf(rpcAs("ezra", "close_corrective_action", { idempotencyKey: "ca-0", actionId: "sub-k-insp.c1", note: "Done" }));
+    expect(ezra.code).toBe("PT404");
+    const noNote = await errorOf(rpcAs("eli", "close_corrective_action", { idempotencyKey: "ca-1", actionId: "sub-k-insp.c1", note: " " }));
+    expect(noNote.message).toMatch(/Say what was done/);
+
+    const r = await rpcAs<{ duplicate: boolean }>("eli", "close_corrective_action", { idempotencyKey: "ca-2", actionId: "sub-k-insp.c1", note: "Carts moved to the laydown room", photos: [] });
+    expect(r.duplicate).toBe(false);
+    expect((await rpcAs<{ duplicate: boolean }>("eli", "close_corrective_action", { idempotencyKey: "ca-2", actionId: "sub-k-insp.c1", note: "x" })).duplicate).toBe(true);
+    const twice = await errorOf(rpcAs("sam", "close_corrective_action", { idempotencyKey: "ca-3", actionId: "sub-k-insp.c1", note: "x" }));
+    expect(twice.code).toBe("PT409");
+
+    const a = await db.query<{ status: string; closed_by: string; close_note: string }>(`select status, closed_by, close_note from public.corrective_actions where id = 'sub-k-insp.c1'`);
+    expect(a.rows[0]).toEqual({ status: "closed", closed_by: "emp-eli", close_note: "Carts moved to the laydown room" });
+    const after = await db.query<{ version: number; status: string; signatures: unknown[] }>(`select version, status, signatures from public.submissions where id = 'sub-k-insp'`);
+    expect(after.rows[0]).toEqual(before.rows[0]);
+  });
+
+  it("actions can't be written directly, and a closed one is history", async () => {
+    const upd = await errorOf(as("sam", () => db.query(`update public.corrective_actions set status = 'open' where id = 'sub-k-insp.c1'`)));
+    expect(upd.message).toMatch(/permission denied/);
+    const e = await errorOf(db.query(`update public.corrective_actions set issue = 'x' where id = 'sub-k-insp.c1'`));
+    expect(e.message).toMatch(/closed corrective action/);
+  });
+
+  it("a revision adds actions for new rows and keeps closed ones", async () => {
+    await rpcAs("paula", "revise_submission", {
+      idempotencyKey: "rev-insp",
+      submissionId: "sub-k-insp",
+      baseVersion: 1,
+      values: { ...checklist("Stair 2 blocked by drywall carts"), corrective: [{ _id: "c3", issue: "Re-tag scaffold at grid C", owner: "emp-eli", due: "2026-11-06", status: "open" }] },
+      signatures: [],
+      attachments: [],
+      reason: "Added the scaffold tag",
+    });
+    expect((await actionsSeenBy("sam")).map((a) => `${a.id}:${a.status}`)).toEqual(["sub-k-insp.c1:closed", "sub-k-insp.c2:closed", "sub-k-insp.c3:open"]);
+  });
+});
+
+describe("project activity", () => {
+  it("anyone on a project sees who filed its talks and reports, and only on their projects", async () => {
+    const seen = (who: Who) =>
+      as(who, async () => (await db.query<{ id: string; project_id: string }>(`select id, project_id from public.project_activity('2026-01-01')`)).rows);
+    const ezra = await seen("ezra");
+    expect(ezra.map((r) => r.id)).toContain("sub-k-eli-1"); // Eli's talk on P1, which Ezra can't open in Records
+    expect(ezra.every((r) => r.project_id === "prj-1")).toBe(true);
+    expect((await seen("owen")).map((r) => r.id)).toEqual(["sub-k-gail-1"]);
+    expect(await as(null, async () => (await db.query(`select * from public.project_activity('2026-01-01')`)).rows)).toEqual([]);
+  });
+});

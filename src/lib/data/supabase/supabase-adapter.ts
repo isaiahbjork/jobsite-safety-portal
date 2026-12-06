@@ -12,9 +12,13 @@ import { kv } from "../../device/db";
 import { diffValues } from "../../forms/engine";
 import { findTemplate } from "../../forms/templates";
 import { NetworkError, RejectedError, type OutboxItem, type PushResult } from "../../sync/engine";
-import type { DataAdapter, Directory, MediaSource, ResetEmail, RevisionPayload, SignaturePayload, SubmissionPayload } from "../adapter";
-import type { Division, Employee, LibraryDocument, Project, RecordQuery, Role, Submission, Tile, ToolboxTopic } from "../types";
+import type { ActionClosePayload, DataAdapter, Directory, MediaSource, ResetEmail, RevisionPayload, SignaturePayload, SubmissionPayload } from "../adapter";
+import type { ActionQuery, CorrectiveAction, Division, Employee, LibraryDocument, Project, ProjectActivity, RecordQuery, Role, Submission, Tile, ToolboxTopic } from "../types";
 import {
+  toAction,
+  toActivity,
+  type ActionRow,
+  type ActivityRow,
   fromDivision,
   fromEmployee,
   fromProject,
@@ -374,6 +378,23 @@ export class SupabaseAdapter implements DataAdapter {
     return data ?? null;
   }
 
+  /* ---------- corrective actions and project activity (RLS and the function's own check decide what comes back) ---------- */
+
+  async listActions(q: ActionQuery = {}): Promise<CorrectiveAction[]> {
+    let query = this.sb.from("corrective_actions").select("*");
+    if (q.status) query = query.eq("status", q.status);
+    if (q.ownerIds?.length) query = query.in("owner_id", q.ownerIds);
+    if (q.projectIds?.length) query = query.in("project_id", q.projectIds);
+    if (q.submissionIds?.length) query = query.in("submission_id", q.submissionIds);
+    const rows = await run(query.order("status", { ascending: false }).order("due", { ascending: true, nullsFirst: false }).limit(2000));
+    return (rows as ActionRow[]).map(toAction);
+  }
+
+  async projectActivity(since: string): Promise<ProjectActivity[]> {
+    const rows = await run(this.sb.rpc("project_activity", { since }));
+    return ((rows ?? []) as ActivityRow[]).map(toActivity);
+  }
+
   /* ---------- sync ---------- */
 
   /** Upload each photo/file to <employee id>/<attachment id>. Upsert makes a retried upload harmless. */
@@ -392,7 +413,7 @@ export class SupabaseAdapter implements DataAdapter {
     }
   }
 
-  private async rpc(fn: "submit_form" | "revise_submission" | "add_signatures", payload: unknown) {
+  private async rpc(fn: "submit_form" | "revise_submission" | "add_signatures" | "close_corrective_action", payload: unknown) {
     return (await run(this.sb.rpc(fn, { payload }))) as { id: string; duplicate: boolean };
   }
 
@@ -430,6 +451,13 @@ export class SupabaseAdapter implements DataAdapter {
         reason: p.reason,
         changes,
       });
+      return { serverId: r.id, duplicate: r.duplicate };
+    }
+
+    if (item.kind === "action") {
+      const p = item.payload as ActionClosePayload;
+      await this.uploadMedia(me, p.mediaIds, media);
+      const r = await this.rpc("close_corrective_action", { idempotencyKey: item.idempotencyKey, actionId: p.actionId, note: p.note, photos: p.photos });
       return { serverId: r.id, duplicate: r.duplicate };
     }
 

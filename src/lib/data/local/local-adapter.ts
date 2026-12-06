@@ -1,20 +1,20 @@
 // LocalAdapter: the whole backend in the browser, for the live site and for tests.
 // Same interface and same rules as SupabaseAdapter; documented differences are in the README.
 
-import { DEFAULT_ROLE_TILES, canAccessProject, hasTile, type RoleTileMatrix } from "../../access";
-import { completionStatus, diffValues, firstSignerError, invalidateSignatures, validate, voidRemovedCrew } from "../../forms/engine";
+import { DEFAULT_ROLE_TILES, canAccessProject, canReviseRecords, hasTile, type RoleTileMatrix } from "../../access";
+import { completionStatus, diffValues, firstSignerError, invalidateSignatures, isApproval, syncActions, validate, voidRemovedCrew } from "../../forms/engine";
 import { findTemplate } from "../../forms/templates";
 import { NetworkError, RejectedError, type OutboxItem, type PushResult } from "../../sync/engine";
-import type { DataAdapter, Directory, MediaSource, ResetEmail, RevisionPayload, SignaturePayload, SubmissionPayload } from "../adapter";
+import type { ActionClosePayload, DataAdapter, Directory, MediaSource, ResetEmail, RevisionPayload, SignaturePayload, SubmissionPayload } from "../adapter";
 import { kv } from "../../device/db";
 import { packBlob, unpackBlob } from "../../idb-blob";
 import { COMPANY, DIVISIONS, EMPLOYEES, PROJECTS, TEST_PASSWORD, TOPICS } from "../seed-directory";
 import { generateRecords } from "../seed-records";
 import LIBRARY from "../library.json";
-import type { Division, Employee, LibraryDocument, Project, RecordQuery, Submission, SubmissionVersion, ToolboxTopic } from "../types";
+import type { ActionQuery, CorrectiveAction, Division, Employee, LibraryDocument, Project, ProjectActivity, RecordQuery, Submission, SubmissionVersion, ToolboxTopic } from "../types";
 import { getMeta, serverDb, setMeta, SERVER_DB, resetServerDbHandle, type ServerDb } from "./server-db";
 
-export const SEED_VERSION = 9;
+export const SEED_VERSION = 10;
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export interface LocalAdapterOptions {
@@ -96,7 +96,7 @@ export class LocalAdapter implements DataAdapter {
   }
 
   private async seed(db: ServerDb) {
-    const stores = ["employees", "divisions", "projects", "topics", "documents", "docBlobs", "submissions", "versions", "media", "credentials", "resetTokens", "receipts", "meta"] as const;
+    const stores = ["employees", "divisions", "projects", "topics", "documents", "docBlobs", "submissions", "versions", "actions", "media", "credentials", "resetTokens", "receipts", "meta"] as const;
     const tx = db.transaction([...stores], "readwrite");
     for (const s of stores) await tx.objectStore(s).clear();
     for (const e of EMPLOYEES) await tx.objectStore("employees").put(structuredClone(e));
@@ -105,11 +105,13 @@ export class LocalAdapter implements DataAdapter {
     for (const t of TOPICS) await tx.objectStore("topics").put(structuredClone(t));
     for (const d of seedDocuments()) await tx.objectStore("documents").put(d);
     for (const e of EMPLOYEES) await tx.objectStore("credentials").put({ email: e.email, employeeId: e.id, salt: null, hash: null });
-    const { submissions, versions } = generateRecords(EMPLOYEES, PROJECTS, { today: this.opts.today() });
+    const { submissions, versions, actions } = generateRecords(EMPLOYEES, PROJECTS, { today: this.opts.today() });
     const subs = tx.objectStore("submissions");
     for (const s of submissions) void subs.put(s);
     const vers = tx.objectStore("versions");
     for (const v of versions) void vers.put(v);
+    const acts = tx.objectStore("actions");
+    for (const a of actions) void acts.put(a);
     await tx.objectStore("meta").put(DEFAULT_ROLE_TILES, "roleTiles");
     await tx.objectStore("meta").put(SEED_VERSION, "seedVersion");
     await tx.objectStore("meta").put(new Date().toISOString(), "seededAt");
@@ -443,6 +445,58 @@ export class LocalAdapter implements DataAdapter {
     return unpackBlob(m?.blob);
   }
 
+  /* ---------- corrective actions ---------- */
+
+  /** Mirrors corrective_actions RLS: the person it's assigned to, or anyone who can see the inspection. */
+  async listActions(q: ActionQuery = {}) {
+    const me = await this.requireMe();
+    const db = await this.db();
+    const visible = await this.visibleFilter();
+    const subs = new Map((await db.getAll("submissions")).map((s) => [s.id, s]));
+    let rows = (await db.getAll("actions")).filter((a) => a.ownerId === me.id || (subs.has(a.submissionId) && visible(subs.get(a.submissionId)!)));
+    if (q.status) rows = rows.filter((a) => a.status === q.status);
+    if (q.ownerIds?.length) rows = rows.filter((a) => !!a.ownerId && q.ownerIds!.includes(a.ownerId));
+    if (q.projectIds?.length) rows = rows.filter((a) => q.projectIds!.includes(a.projectId));
+    if (q.submissionIds?.length) rows = rows.filter((a) => q.submissionIds!.includes(a.submissionId));
+    return rows.sort((a, b) => (a.status === b.status ? String(a.due ?? "9").localeCompare(String(b.due ?? "9")) || a.createdAt.localeCompare(b.createdAt) : a.status === "open" ? -1 : 1));
+  }
+
+  /** Daily Reports and toolbox talks on every project this person can see (no Records tile needed, no contents). */
+  async projectActivity(since: string): Promise<ProjectActivity[]> {
+    const me = await this.requireMe();
+    const db = await this.db();
+    const managed = await this.managedDivisions(me);
+    const projects = (await db.getAll("projects")).filter((p) => canAccessProject(me, p, managed));
+    const ids = new Set(projects.map((p) => p.id));
+    return (await db.getAll("submissions"))
+      .filter((s) => ids.has(s.projectId) && s.formDate >= since && (s.templateId === "daily-report" || s.templateId === "toolbox-talk"))
+      .map((s) => ({
+        id: s.id,
+        projectId: s.projectId,
+        templateId: s.templateId as ProjectActivity["templateId"],
+        formDate: s.formDate,
+        submittedBy: s.submittedBy,
+        submittedByName: s.submittedByName,
+        submittedAt: s.submittedAt,
+        status: s.status,
+        topic: s.templateId === "toolbox-talk" ? String(s.values.topic ?? "") : undefined,
+      }))
+      .sort((a, b) => b.formDate.localeCompare(a.formDate) || b.submittedAt.localeCompare(a.submittedAt));
+  }
+
+  /** Bring an inspection's corrective actions in step with its table (on submit and on every revision). */
+  private async syncActionsFor(s: Submission, actor: Employee, now: string) {
+    const template = findTemplate(s.templateId);
+    if (!template) return;
+    const db = await this.db();
+    const existing = await db.getAllFromIndex("actions", "bySubmission", s.id);
+    const { upsert, remove } = syncActions(template, s, existing, now, { id: actor.id, name: `${actor.firstName} ${actor.lastName}` });
+    const tx = db.transaction("actions", "readwrite");
+    for (const a of upsert) await tx.store.put(a);
+    for (const id of remove) await tx.store.delete(id);
+    await tx.done;
+  }
+
   /* ---------- sync ---------- */
 
   private async upload(ids: string[], media: MediaSource) {
@@ -464,6 +518,7 @@ export class LocalAdapter implements DataAdapter {
 
     if (item.kind === "submission") return this.pushSubmission(item as OutboxItem<SubmissionPayload>, media);
     if (item.kind === "revision") return this.pushRevision(item as OutboxItem<RevisionPayload>, media);
+    if (item.kind === "action") return this.pushActionClose(item as OutboxItem<ActionClosePayload>, media);
     return this.pushSignatures(item as OutboxItem<SignaturePayload>);
   }
 
@@ -484,7 +539,7 @@ export class LocalAdapter implements DataAdapter {
     if (!canAccessProject(me, project, managed)) throw new RejectedError("You’re not assigned to this project");
     const check = validate(template, submission.values, submission.signatures, { submitterId: submission.submittedBy });
     if (!check.valid) throw new RejectedError("Form is incomplete");
-    const signerErr = firstSignerError(template, submission.signatures, { submittedBy: me.id, actorId: me.id, values: submission.values });
+    const signerErr = firstSignerError(template, submission.signatures, { submittedBy: me.id, actorId: me.id, values: submission.values, project });
     if (signerErr) throw new RejectedError(signerErr);
     if (template.onePerProjectDay) {
       const same = (await db.getAll("submissions")).find((x) => x.templateId === template.id && x.projectId === submission.projectId && x.formDate === submission.formDate);
@@ -521,6 +576,7 @@ export class LocalAdapter implements DataAdapter {
     });
     await tx.objectStore("receipts").put({ idempotencyKey: item.idempotencyKey, serverId: row.id, at: now });
     await tx.done;
+    await this.syncActionsFor(row, me, now);
     return { serverId: row.id, duplicate: false };
   }
 
@@ -551,7 +607,8 @@ export class LocalAdapter implements DataAdapter {
     const voided = [...changed.voided, ...removed.voided];
     const known = new Set(afterVoid.map((s) => s.id));
     const added = p.signatures.filter((s) => !known.has(s.id) && s.valid);
-    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: p.values });
+    const project = await db.get("projects", current.projectId);
+    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: p.values, project });
     if (signerErr) throw new RejectedError(signerErr);
     const signatures = [...afterVoid, ...added];
     const version = current.version + 1;
@@ -586,6 +643,7 @@ export class LocalAdapter implements DataAdapter {
     await tx.objectStore("versions").put(v);
     await tx.objectStore("receipts").put({ idempotencyKey: item.idempotencyKey, serverId: current.id, at: now });
     await tx.done;
+    await this.syncActionsFor(next, me, now);
     return { serverId: current.id, duplicate: false };
   }
 
@@ -599,11 +657,26 @@ export class LocalAdapter implements DataAdapter {
     const template = findTemplate(current.templateId)!;
     const known = new Set(current.signatures.map((s) => s.id));
     const added = p.signatures.filter((s) => !known.has(s.id));
-    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: current.values });
+    const project = await db.get("projects", current.projectId);
+    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: current.values, project });
     if (signerErr) throw new RejectedError(signerErr);
+    // A single-signer slot that already holds a valid signature is closed: no second approval on top of the first.
+    const taken = added.find((g) => {
+      const slot = template.signatures.find((x) => x.id === g.slot);
+      return !!slot && !slot.multiple && slot.who !== "crew" && current.signatures.some((o) => o.slot === g.slot && o.valid);
+    });
+    if (taken) throw new RejectedError(`“${template.signatures.find((x) => x.id === taken.slot)?.label ?? taken.slot}” is already signed`);
     const signatures = [...current.signatures, ...added];
     const now = new Date().toISOString();
     const version = current.version + 1;
+    const labels = [...new Set(added.map((g) => template.signatures.find((x) => x.id === g.slot)!))];
+    const approvals = labels.filter(isApproval);
+    const resigned = added.some((g) => current.signatures.some((o) => o.slot === g.slot && !o.valid && o.signerId === g.signerId));
+    const reason = approvals.length
+      ? `Approved (${approvals.map((x) => x.label).join(", ")})`
+      : resigned
+        ? `Re-signed after version ${current.version}`
+        : `Signed: ${labels.map((x) => x.label).join(", ")}`;
     const next: Submission = { ...current, signatures, status: completionStatus(template, signatures, current.values), version };
     await this.ensureV1(current);
     const tx = db.transaction(["submissions", "versions", "receipts"], "readwrite");
@@ -618,13 +691,39 @@ export class LocalAdapter implements DataAdapter {
       editedBy: me.id,
       editedByName: `${me.firstName} ${me.lastName}`,
       editedAt: now,
-      reason: `Signed by ${added.map((s) => s.signerName).join(", ")}`,
+      reason,
       changes: [],
       invalidatedSignatureIds: [],
     });
     await tx.objectStore("receipts").put({ idempotencyKey: item.idempotencyKey, serverId: current.id, at: now });
     await tx.done;
     return { serverId: current.id, duplicate: false };
+  }
+
+  /** Close a corrective action: a status change on the action, never an edit to the inspection. */
+  private async pushActionClose(item: OutboxItem<ActionClosePayload>, media: MediaSource): Promise<PushResult> {
+    const me = await this.requireMe();
+    const db = await this.db();
+    const p = item.payload;
+    const a = await db.get("actions", p.actionId);
+    if (!a) throw new RejectedError("Corrective action not found");
+    const s = await db.get("submissions", a.submissionId);
+    const seen = a.ownerId === me.id || (!!s && (await this.visibleFilter())(s));
+    if (!seen) throw new RejectedError("Corrective action not found");
+    const project = await db.get("projects", a.projectId);
+    const managed = await this.managedDivisions(me);
+    const canClose = a.ownerId === me.id || (canReviseRecords(me) && !!project && canAccessProject(me, project, managed));
+    if (!canClose) throw new RejectedError("Only the person assigned, or the project’s supervisors, can close this action");
+    if (a.status === "closed") throw new RejectedError(`${a.closedByName ?? "Someone"} closed this action already`);
+    if (!p.note.trim()) throw new RejectedError("Say what was done");
+    await this.upload(p.mediaIds, media);
+    const now = new Date().toISOString();
+    const next: CorrectiveAction = { ...a, status: "closed", closedAt: now, closedBy: me.id, closedByName: `${me.firstName} ${me.lastName}`, closeNote: p.note.trim(), closePhotos: p.photos };
+    const tx = db.transaction(["actions", "receipts"], "readwrite");
+    await tx.objectStore("actions").put(next);
+    await tx.objectStore("receipts").put({ idempotencyKey: item.idempotencyKey, serverId: a.id, at: now });
+    await tx.done;
+    return { serverId: a.id, duplicate: false };
   }
 
   /** Seeded rows that were never revised have no version rows yet; write v1 before the first change. */

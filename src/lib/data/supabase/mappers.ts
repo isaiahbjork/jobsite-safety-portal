@@ -1,7 +1,7 @@
 // Row <-> domain mappers for the Supabase backend. Column names are the snake_case form of the
 // fields in ../types.ts; see supabase/migrations/0001_schema.sql.
 
-import type { Division, Employee, LibraryDocument, Project, Role, Submission, SubmissionVersion, Tile, ToolboxTopic } from "../types";
+import type { CorrectiveAction, Division, Employee, LibraryDocument, Project, ProjectActivity, Role, Submission, SubmissionVersion, Tile, ToolboxTopic } from "../types";
 
 export interface EmployeeRow {
   id: string;
@@ -262,5 +262,87 @@ export function toVersion(r: VersionRow): SubmissionVersion {
     reason: r.reason,
     changes: r.changes,
     invalidatedSignatureIds: r.invalidated_signature_ids,
+  };
+}
+
+export interface ActionRow {
+  id: string;
+  submission_id: string;
+  row_id: string;
+  template_id: string;
+  form_date: string;
+  project_id: string;
+  project_number: string;
+  project_name: string;
+  division_id: string;
+  item_key: string | null;
+  issue: string;
+  note: string;
+  photos: CorrectiveAction["photos"];
+  owner_id: string | null;
+  due: string | null;
+  status: CorrectiveAction["status"];
+  created_at: string;
+  created_by: string;
+  created_by_name: string;
+  closed_at: string | null;
+  closed_by: string | null;
+  closed_by_name: string | null;
+  close_note: string | null;
+  close_photos: CorrectiveAction["closePhotos"];
+}
+
+export function toAction(r: ActionRow): CorrectiveAction {
+  return {
+    id: r.id,
+    submissionId: r.submission_id,
+    rowId: r.row_id,
+    templateId: r.template_id,
+    formDate: r.form_date,
+    projectId: r.project_id,
+    projectNumber: r.project_number,
+    projectName: r.project_name,
+    divisionId: r.division_id,
+    itemKey: r.item_key,
+    issue: r.issue,
+    note: r.note,
+    photos: r.photos ?? [],
+    ownerId: r.owner_id,
+    due: r.due,
+    status: r.status,
+    createdAt: r.created_at,
+    createdBy: r.created_by,
+    createdByName: r.created_by_name,
+    closedAt: r.closed_at,
+    closedBy: r.closed_by,
+    closedByName: r.closed_by_name,
+    closeNote: r.close_note,
+    closePhotos: r.close_photos ?? [],
+  };
+}
+
+export interface ActivityRow {
+  id: string;
+  project_id: string;
+  template_id: ProjectActivity["templateId"];
+  form_date: string;
+  submitted_by: string;
+  submitted_by_name: string;
+  submitted_at: string;
+  status: ProjectActivity["status"];
+  topic: string | null;
+}
+
+export function toActivity(r: ActivityRow): ProjectActivity {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    templateId: r.template_id,
+    formDate: r.form_date,
+    submittedBy: r.submitted_by,
+    submittedByName: r.submitted_by_name,
+    submittedAt: r.submitted_at,
+    status: r.status,
+    topic: r.topic ?? undefined,
   };
 }

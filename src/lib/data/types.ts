@@ -267,3 +267,61 @@ export interface RecordQuery {
   revised?: "original" | "revised";
   text?: string;
 }
+
+/**
+ * A corrective action: its own record, created from a row of an inspection's corrective-action table when the
+ * inspection is filed. Working and closing it never touches the inspection, so the inspector's signature stands.
+ */
+export interface CorrectiveAction {
+  /** "<submission id>.<row id>" */
+  id: string;
+  submissionId: string;
+  rowId: string;
+  templateId: string;
+  formDate: string;
+  projectId: string;
+  projectNumber: string;
+  projectName: string;
+  divisionId: string;
+  /** The checklist item it came from ("field.item"), when it was raised by an item marked at risk. */
+  itemKey: string | null;
+  issue: string;
+  /** The inspector's note on the item and the photos taken of it. */
+  note: string;
+  photos: Attachment[];
+  ownerId: string | null;
+  due: string | null;
+  status: "open" | "closed";
+  createdAt: string;
+  createdBy: string;
+  createdByName: string;
+  closedAt: string | null;
+  closedBy: string | null;
+  closedByName: string | null;
+  closeNote: string | null;
+  closePhotos: Attachment[];
+}
+
+export interface ActionQuery {
+  status?: CorrectiveAction["status"];
+  ownerIds?: string[];
+  projectIds?: string[];
+  submissionIds?: string[];
+}
+
+/**
+ * What happened on a project, without the record itself: who filed the Daily Report and the toolbox talk.
+ * Anyone on the project can see this much, so every role's home tells the same story about the same job.
+ */
+export interface ProjectActivity {
+  id: string;
+  projectId: string;
+  templateId: "daily-report" | "toolbox-talk";
+  formDate: string;
+  submittedBy: string;
+  submittedByName: string;
+  submittedAt: string;
+  status: CompletionStatus;
+  /** Toolbox talks: the topic id. */
+  topic?: string;
+}

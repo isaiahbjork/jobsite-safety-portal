@@ -41,6 +41,8 @@ export interface DateTimeField extends FieldBase {
 export interface Option {
   value: string;
   label: string;
+  /** Shown as a coloured badge (risk levels): on the form, the record and the PDF. */
+  tone?: "ok" | "warn" | "bad";
 }
 export interface ChoiceField extends FieldBase {
   type: "select" | "radio" | "multiselect";
@@ -67,8 +69,8 @@ export interface ChecklistField extends FieldBase {
 export interface Column {
   id: string;
   label: string;
-  /** "person" picks from the employee list; "date" is a yyyy-mm-dd date. */
-  type: "text" | "number" | "select" | "date" | "person";
+  /** "person" picks from the employee list; "date" is a yyyy-mm-dd date; "textarea" grows as you type. */
+  type: "text" | "textarea" | "number" | "select" | "date" | "person";
   options?: Option[];
   required?: boolean;
   unit?: string;
@@ -140,8 +142,16 @@ export interface Section {
 export interface SignatureSlot {
   id: string;
   label: string;
-  /** Who is expected to sign. "crew" slots accept any number of signers. */
-  who: "submitter" | "supervisor" | "crew" | "worker" | "any";
+  /**
+   * Who signs.
+   *   submitter   the person who filed the form, from their own sign-in
+   *   supervisor  an approval: the project's superintendent or PM, from their own sign-in, never the filer
+   *   pm          an approval: the project's PM only, from their own sign-in, never the filer
+   *   crew        everyone ticked on the form's crew list (pass the phone), plus visitors by typed name
+   *   worker/any  a named person on the spot (pass the phone)
+   * Approvals never block submitting: the slot becomes a request on the approver's home.
+   */
+  who: "submitter" | "supervisor" | "pm" | "crew" | "worker" | "any";
   multiple?: boolean;
   required?: boolean;
   /** Required (and shown) only while this computed field is over its warnAbove threshold. */

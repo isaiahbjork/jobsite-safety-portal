@@ -6,7 +6,7 @@
 // create a duplicate record.
 
 export type OutboxStatus = "pending" | "syncing" | "synced" | "failed";
-export type OutboxKind = "submission" | "revision" | "signature";
+export type OutboxKind = "submission" | "revision" | "signature" | "action";
 
 export interface OutboxItem<P = unknown> {
   id: string;

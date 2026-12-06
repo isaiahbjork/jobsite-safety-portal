@@ -18,7 +18,7 @@ const check = (id: string, label: string, items: [string, string][], description
 
 export const siteInspection: FormTemplate = {
   id: "site-inspection",
-  version: 6,
+  version: 7,
   code: "SSI",
   name: "Site Safety Inspection",
   category: "inspection",
@@ -79,7 +79,7 @@ export const siteInspection: FormTemplate = {
     {
       id: "actions",
       title: "Corrective actions",
-      description: "Every item marked at risk gets an action here. Say who owns it and when it’s due.",
+      description: "Every item marked at risk gets an action here. Say who owns it and when it’s due. Open actions go to the person assigned, who closes them with an after photo.",
       fields: [
         { id: "score", type: "computed", label: "Items safe", op: "percent", of: ["__checklist_pass", "__checklist_answered"], unit: "%" },
         {
@@ -99,7 +99,6 @@ export const siteInspection: FormTemplate = {
               options: [
                 { value: "open", label: "Open" },
                 { value: "fixed", label: "Fixed on the spot" },
-                { value: "closed", label: "Closed" },
               ],
             },
           ],
@@ -113,10 +112,11 @@ export const siteInspection: FormTemplate = {
     { id: "inspector", label: "Inspected by", who: "submitter", required: true, covers: "all", attestation: "I walked the site and recorded what I found." },
     {
       id: "super_ack",
-      label: "Superintendent acknowledgement",
+      label: "Supervisor review",
       who: "supervisor",
+      required: true,
       covers: ["actions"],
-      attestation: "I have reviewed the corrective actions.",
+      attestation: "I have reviewed this inspection and its corrective actions.",
     },
   ],
 };
