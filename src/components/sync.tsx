@@ -1,8 +1,10 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useApp } from "@/lib/app/store";
+import { drafts } from "@/lib/device/db";
 import { describeItem, type OutboxItem } from "@/lib/sync/engine";
 import { Icon } from "./icons";
 import { Button, Empty, Sheet, Spinner, cx, deviceWord, relTime } from "./ui";
@@ -83,8 +85,36 @@ export function SyncIndicator({ compact }: { compact?: boolean }) {
 }
 
 export function OutboxSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { sync, engine } = useApp();
+  const { sync, engine, toast } = useApp();
+  const router = useRouter();
   const items = sync.items;
+
+  /** A refused form goes back to the person's drafts to fix; a refused signature or close goes back to its record. */
+  async function reopen(i: OutboxItem) {
+    if (!engine) return;
+    if (i.kind === "submission" || i.kind === "revision") {
+      const d = await drafts.get(i.refId);
+      if (d) await drafts.put({ ...d, state: "editing", updatedAt: new Date().toISOString() });
+      await engine.remove(i.id);
+      onClose();
+      router.push(d ? `/forms/fill/?d=${d.id}` : "/forms/");
+      return;
+    }
+    await engine.remove(i.id);
+    onClose();
+    router.push(i.kind === "action" ? "/actions/" : `/forms/view/?id=${i.refId}`);
+  }
+
+  async function remove(i: OutboxItem) {
+    if (!engine) return;
+    // A refused form isn't thrown away: it goes back to the drafts, so nothing typed is lost.
+    if (i.kind === "submission" || i.kind === "revision") {
+      const d = await drafts.get(i.refId);
+      if (d) await drafts.put({ ...d, state: "editing", updatedAt: new Date().toISOString() });
+    }
+    await engine.remove(i.id);
+    toast(i.kind === "submission" || i.kind === "revision" ? "Taken out of the outbox. The form is back in your drafts." : "Taken out of the outbox", "ok");
+  }
   return (
     <Sheet
       open={open}
@@ -122,7 +152,7 @@ export function OutboxSheet({ open, onClose }: { open: boolean; onClose: () => v
       ) : (
         <ul className="divide-y divide-hair border-y border-hair">
           {items.map((i) => (
-            <li key={i.id} className="flex items-center gap-3 py-3.5">
+            <li key={i.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3.5" data-testid="outbox-row">
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[15.5px] font-semibold">{i.label}</div>
                 <div className="tnum truncate text-[13.5px] text-ink-3">
@@ -131,7 +161,22 @@ export function OutboxSheet({ open, onClose }: { open: boolean; onClose: () => v
                   {i.attempts > 0 && i.status !== "synced" ? ` · ${i.attempts} ${i.attempts === 1 ? "try" : "tries"}` : ""}
                 </div>
               </div>
-              {i.status === "failed" ? (
+              {i.status === "failed" && i.rejected ? (
+                <>
+                  <SyncBadge state="failed" label="Not accepted" />
+                  <div className="w-full">
+                    <p className="text-[14px] leading-snug text-bad" data-testid="outbox-error">{i.lastError ?? "The office didn’t accept this."}</p>
+                    <div className="mt-2 flex gap-2">
+                      <Button size="sm" icon="edit" onClick={() => reopen(i)} data-testid="outbox-open">
+                        {i.kind === "submission" || i.kind === "revision" ? "Open and fix" : "Open"}
+                      </Button>
+                      <Button size="sm" variant="quiet" onClick={() => remove(i)} data-testid="outbox-remove">
+                        Take out of outbox
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              ) : i.status === "failed" ? (
                 <button onClick={() => engine?.retry(i.id)} className="press rounded-full" aria-label="Retry">
                   <SyncBadge state="failed" label={i.rejected ? "Not accepted · retry" : "Failed · retry"} />
                 </button>

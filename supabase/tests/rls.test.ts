@@ -293,9 +293,14 @@ describe("revisions", () => {
         JSON.stringify({ idempotencyKey: "sig-1", submissionId: "sub-k-ezra-1", signatures: [sig("presenter", "emp-ezra"), sig("crew", "emp-eli")] }),
       ])).rows[0].r,
     );
-    expect(r.version).toBe(3);
-    const s = await db.query<{ status: string }>(`select status from public.submissions where id = 'sub-k-ezra-1'`);
-    expect(s.rows[0].status).toBe("complete");
+    // Re-signing is a signature on the revised version, not a version of its own.
+    expect(r.version).toBe(2);
+    const s = await db.query<{ status: string; version: number }>(`select status, version from public.submissions where id = 'sub-k-ezra-1'`);
+    expect(s.rows[0]).toEqual({ status: "complete", version: 2 });
+    const h = await db.query<{ kind: string; version: number; reason: string }>(
+      `select kind, version, reason from public.submission_versions where submission_id = 'sub-k-ezra-1' order by edited_at desc, kind desc limit 1`,
+    );
+    expect(h.rows[0]).toEqual({ kind: "signature", version: 2, reason: "Re-signed after version 2" });
   });
 
   it("records search covers what's written on the form and who's on it", async () => {
@@ -426,7 +431,7 @@ function jhaPayload(key: string, by: Who, signatures: unknown[]) {
   };
 }
 
-function cranePayload(key: string, load: number) {
+function cranePayload(key: string, load: number, signatures?: unknown[], named: { operator?: string; signal?: string } = {}) {
   return {
     idempotencyKey: key,
     submission: {
@@ -441,11 +446,12 @@ function cranePayload(key: string, load: number) {
       formDate: "2026-11-04",
       startedAt: "2026-11-04T13:30:00Z",
       values: {
-        crane: "Grove GMK5150L", operator: "Curt Lassiter", operator_cert: "NCCCO 12345", signal: "Eli Test", load_desc: "RTU-2",
+        crane: "Grove GMK5150L", operator: named.operator ?? "Curt Lassiter", operator_cert: "NCCCO 12345", signal: named.signal ?? "Eli Test", load_desc: "RTU-2",
         load_weight: load, rigging_weight: 500, radius: 55, chart_capacity: 8000, ground: "mats", power_lines: false,
         precheck: { exclusion: { r: "pass" }, rigging_inspected: { r: "pass" }, taglines: { r: "pass" }, comms: { r: "pass" }, meeting: { r: "pass" } },
       },
-      signatures: [sig("supervisor", "emp-sam"), { ...sig("operator", "x"), signerId: null }, { ...sig("rigger", "emp-eli") }],
+      // The rental operator isn't on the roster and signs by the name on the plan; the rigger is Eli, from the roster.
+      signatures: signatures ?? [sig("supervisor", "emp-sam"), { ...sig("operator", "x"), signerId: null, signerName: "Curt Lassiter" }, { ...sig("rigger", "emp-eli"), signerName: "Eli Test" }],
       attachments: [],
       context: { employee: { id: "emp-sam" }, project: { id: "prj-1", number: "24-101", name: "Riverside Clinic" }, startedAt: "2026-11-04T13:30:00Z", gps: null, weather: null },
     },
@@ -476,8 +482,12 @@ describe("approval slots", () => {
     expect(ezra.message).toMatch(/not found|Only the project's/);
     await rpcAs("sam", "add_signatures", { idempotencyKey: "ap-2", submissionId: "sub-k-jha-ok", signatures: [sig("supervisor", "emp-sam")] });
     expect(await status()).toBe("complete");
-    const v = await db.query<{ reason: string; edited_by: string }>(`select reason, edited_by from public.submission_versions where submission_id = 'sub-k-jha-ok' order by version desc limit 1`);
-    expect(v.rows[0]).toEqual({ reason: "Approved (Supervisor approval)", edited_by: "emp-sam" });
+    // The approval is an event on version 1: the version only moves when the content changes.
+    const v = await db.query<{ reason: string; edited_by: string; kind: string; version: number }>(
+      `select reason, edited_by, kind, version from public.submission_versions where submission_id = 'sub-k-jha-ok' order by edited_at desc, kind desc limit 1`,
+    );
+    expect(v.rows[0]).toEqual({ reason: "Approved (Supervisor approval)", edited_by: "emp-sam", kind: "signature", version: 1 });
+    expect((await db.query<{ version: number }>(`select version from public.submissions where id = 'sub-k-jha-ok'`)).rows[0].version).toBe(1);
 
     const again = await errorOf(rpcAs("paula", "add_signatures", { idempotencyKey: "ap-3", submissionId: "sub-k-jha-ok", signatures: [sig("supervisor", "emp-paula")] }));
     expect(again.message).toMatch(/already signed/);
@@ -497,6 +507,32 @@ describe("approval slots", () => {
     expect(over.message).toMatch(/Over the crane’s chart capacity/);
     await submit("sam", cranePayload("k-crane-50", 3500)); // 50 %: no PM sign-off needed
     expect((await db.query<{ status: string }>(`select status from public.submissions where id = 'sub-k-crane-50'`)).rows[0].status).toBe("complete");
+  });
+});
+
+describe("named signers", () => {
+  const sup = () => sig("supervisor", "emp-sam");
+  const operator = (signerId: string | null, signerName: string) => ({ ...sig("operator", "x"), signerId, signerName });
+  const rigger = (signerId: string | null, signerName: string) => ({ ...sig("rigger", "x"), signerId, signerName });
+
+  it("the crane operator and rigger sign as the people the plan names, and nobody else", async () => {
+    const typo = await errorOf(submit("sam", cranePayload("k-n1", 3500, [sup(), operator(null, "Someone Else"), rigger("emp-eli", "Eli Test")])));
+    expect(typo.message).toMatch(/Crane operator is signed by Curt Lassiter, the person named on the form/);
+    const typedRoster = await errorOf(submit("sam", cranePayload("k-n2", 3500, [sup(), operator(null, "Curt Lassiter"), rigger(null, "Eli Test")])));
+    expect(typedRoster.message).toMatch(/Rigger \/ signal person is signed by Eli Test/);
+    await submit("sam", cranePayload("k-n3", 3500, [sup(), operator(null, "  curt   LASSITER "), rigger("emp-eli", "Eli Test")]));
+  });
+
+  it("the filer and the project's approvers never fill a field slot", async () => {
+    const filer = await errorOf(submit("sam", cranePayload("k-n4", 3500, [sup(), operator("emp-sam", "Sam Test"), rigger("emp-eli", "Eli Test")], { operator: "Sam Test" })));
+    expect(filer.message).toMatch(/filed this form and can't also sign Crane operator/);
+    const pm = await errorOf(submit("sam", cranePayload("k-n5", 3500, [sup(), operator(null, "Curt Lassiter"), rigger("emp-paula", "Paula Test")], { signal: "Paula Test" })));
+    expect(pm.message).toMatch(/approves this project's forms/);
+  });
+
+  it("a visitor can't sign a crew slot under a roster name", async () => {
+    const e = await errorOf(submit("eli", jhaPayload("k-jha-visitor", "eli", [sig("preparer", "emp-eli"), sig("crew", "emp-ezra"), { ...sig("crew", "x"), signerId: null, signerName: "sam test" }])));
+    expect(e.message).toMatch(/on the company roster/);
   });
 });
 
@@ -578,6 +614,15 @@ describe("corrective actions", () => {
     expect(e.message).toMatch(/closed corrective action/);
   });
 
+  it("closing an action the inspector photographed takes an after photo", async () => {
+    await submit("sam", inspection("k-insp-ph", [{ _id: "p1", issue: "Re-cover the shaft hole", owner: "emp-eli", due: "2026-11-06", status: "open" }]));
+    await db.query(`update public.corrective_actions set photos = '[{"id":"ph-before","name":"before.jpg"}]' where id = 'sub-k-insp-ph.p1'`);
+    const none = await errorOf(rpcAs("eli", "close_corrective_action", { idempotencyKey: "ph-1", actionId: "sub-k-insp-ph.p1", note: "Re-covered", photos: [] }));
+    expect(none.message).toMatch(/Add an after photo/);
+    await rpcAs("eli", "close_corrective_action", { idempotencyKey: "ph-2", actionId: "sub-k-insp-ph.p1", note: "Re-covered", photos: [{ id: "ph-after", name: "after.jpg" }] });
+    expect((await db.query<{ status: string }>(`select status from public.corrective_actions where id = 'sub-k-insp-ph.p1'`)).rows[0].status).toBe("closed");
+  });
+
   it("a revision adds actions for new rows and keeps closed ones", async () => {
     await rpcAs("paula", "revise_submission", {
       idempotencyKey: "rev-insp",
@@ -588,7 +633,7 @@ describe("corrective actions", () => {
       attachments: [],
       reason: "Added the scaffold tag",
     });
-    expect((await actionsSeenBy("sam")).map((a) => `${a.id}:${a.status}`)).toEqual(["sub-k-insp.c1:closed", "sub-k-insp.c2:closed", "sub-k-insp.c3:open"]);
+    expect((await actionsSeenBy("sam")).filter((a) => a.id.startsWith("sub-k-insp.")).map((a) => `${a.id}:${a.status}`)).toEqual(["sub-k-insp.c1:closed", "sub-k-insp.c2:closed", "sub-k-insp.c3:open"]);
   });
 });
 

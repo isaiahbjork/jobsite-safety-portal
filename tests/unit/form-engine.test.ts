@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { TEMPLATES, getTemplate } from "@/lib/forms/templates";
 import {
+  actionTitle,
   awaitingApprovalOnly,
+  recordState,
   completionStatus,
   slotApprovers,
   syncActions,
@@ -420,5 +422,52 @@ describe("corrective actions as records", () => {
     const reopened = syncActions(ssi, edited, first, "t2");
     expect(reopened.upsert.find((a) => a.id === "sub-1.c1")!.ownerId).toBe("ben");
     expect(syncActions(ssi, { ...base, values: { ...base.values, corrective: [] } }, first, "t3").remove).toEqual(["sub-1.c1"]);
+  });
+});
+
+describe("named signers and visitors", () => {
+  const crane = getTemplate("crane-lift");
+  const tt = getTemplate("toolbox-talk");
+  const roster = [
+    { id: "marcus", name: "Marcus Reyes" },
+    { id: "dana", name: "Dana Whitfield" },
+    { id: "tom", name: "Tom Brennan" },
+    { id: "cody", name: "Cody Hart" },
+  ];
+  const project = { superintendentId: "dana", pmId: "tom" };
+  const values = { operator: "Wade Lusk", signal: "Cody Hart" };
+  const ctx = (v: Record<string, unknown> = values) => ({ submittedBy: "marcus", actorId: "marcus", values: v, project, roster });
+  const as = (slot: string, signerId: string | null, signerName: string) => ({ ...sig(slot), signerId, signerName });
+
+  it("sign the crane operator and rigger slots as the people the plan names, and nobody else", () => {
+    // Wade Lusk is the rental company's operator, not on the roster: he signs by that exact name.
+    expect(signerError(crane, as("operator", null, "Wade  lusk"), ctx())).toBeNull();
+    expect(signerError(crane, as("operator", null, "Someone Else"), ctx())).toMatch(/signed by Wade Lusk, the person named/);
+    // Cody Hart is on the roster: he signs as his roster entry, not as a typed name.
+    expect(signerError(crane, as("rigger", "cody", "Cody Hart"), ctx())).toBeNull();
+    expect(signerError(crane, as("rigger", null, "Cody Hart"), ctx())).toMatch(/signed by Cody Hart/);
+    expect(signerError(crane, as("rigger", "tom", "Cody Hart"), ctx())).toMatch(/approves this project’s forms/);
+  });
+
+  it("never let the filer or the project's approvers fill a field slot", () => {
+    expect(signerError(crane, as("operator", "marcus", "Marcus Reyes"), ctx({ ...values, operator: "Marcus Reyes" }))).toMatch(/filed this form and can’t also sign/);
+    expect(signerError(crane, as("rigger", "tom", "Tom Brennan"), ctx({ ...values, signal: "Tom Brennan" }))).toMatch(/approves this project’s forms/);
+    expect(signerError(crane, as("operator", null, "Wade Lusk"), ctx({ ...values, operator: "" }))).toMatch(/Fill in “Operator”/);
+  });
+
+  it("refuse a visitor name that belongs to someone on the roster", () => {
+    const tctx = { submittedBy: "marcus", actorId: "marcus", values: { attendees: ["cody"] }, project, roster };
+    expect(signerError(tt, as("crew", null, "dana whitfield"), tctx)).toMatch(/Dana Whitfield|dana whitfield/);
+    expect(signerError(tt, as("crew", null, "Visiting inspector"), tctx)).toBeNull();
+  });
+
+  it("give one status word to the app, the PDF and the CSVs, and short action titles", () => {
+    const jha = getTemplate("jha");
+    const values = { crew: ["marcus", "ben"] };
+    const signed = [{ ...sig("preparer"), signerId: "marcus" }, { ...sig("crew"), signerId: "ben" }];
+    expect(recordState(jha, { status: "needs_signatures", signatures: signed, values })).toBe("awaiting_approval");
+    expect(recordState(jha, { status: "needs_signatures", signatures: [], values })).toBe("needs_signatures");
+    expect(actionTitle({ issue: "Floor holes covered, secured and marked: Plywood cover lifted", note: "Plywood cover lifted" })).toBe("Floor holes covered, secured and marked");
+    expect(actionTitle({ issue: "Clear stair 2", note: "Carts on the landing" })).toBe("Clear stair 2");
   });
 });

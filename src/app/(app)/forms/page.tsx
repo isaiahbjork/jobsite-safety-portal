@@ -162,7 +162,7 @@ function MyForms() {
   const [sent, setSent] = useState<Submission[] | null>(null);
 
   useEffect(() => {
-    if (me) draftStore.list(me.id).then((d) => setMine(d.filter((x) => x.state === "editing")));
+    if (me) draftStore.list(me.id).then((d) => setMine(d.filter((x) => x.state === "editing" && !x.untouched)));
   }, [syncTick, me]);
   useEffect(() => {
     if (adapter && me) adapter.listSubmissions({ employeeIds: [me.id] }).then(setSent).catch(() => setSent([]));

@@ -6,7 +6,7 @@ import { ContextBlock } from "@/components/form/context-block";
 import { ActionRow, ActionSheet } from "@/components/actions";
 import { RecordBody, usePdf } from "@/components/form/record";
 import { SignatureImage } from "@/components/form/signature-pad";
-import { SignatureSlots, SignerLine, namesOr } from "@/components/form/signatures";
+import { SignSheet, SignatureSlots, SignerLine, namesOr } from "@/components/form/signatures";
 import { Icon } from "@/components/icons";
 import { Screen } from "@/components/shell";
 import { Button, Empty, Pill, Spinner, cx, deviceWord, fmtDate, fmtDateTime } from "@/components/ui";
@@ -15,6 +15,7 @@ import { startRevision } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import type { SignaturePayload } from "@/lib/data/adapter";
 import type { CorrectiveAction, Signature, Submission, SubmissionVersion } from "@/lib/data/types";
+import type { SignatureSlot } from "@/lib/forms/schema";
 import { actionsTable, awaitingApprovalOnly, isApproval, slotApprovers, slotRequired, slotShown, slotsNeedingSignature } from "@/lib/forms/engine";
 import { findTemplate } from "@/lib/forms/templates";
 import { uuid } from "@/lib/sync/engine";
@@ -57,7 +58,7 @@ function View() {
         </Empty>
       </Screen>
     );
-  return <RecordView key={`${s.id}-${s.version}`} s={s} versions={versions} filed={filed} />;
+  return <RecordView key={`${s.id}-${s.version}-${s.signatures.length}`} s={s} versions={versions} filed={filed} />;
 }
 
 function RecordView({ s, versions, filed }: { s: Submission; versions: SubmissionVersion[]; filed?: boolean }) {
@@ -77,6 +78,7 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
   const [revising, setRevising] = useState(false);
   const [collecting, setCollecting] = useState(false);
   const [newSigs, setNewSigs] = useState<Signature[]>([]);
+  const [approving, setApproving] = useState<SignatureSlot | null>(null);
   const lookups = useMemo(() => ({ employeeName, topicTitle }), [employeeName, topicTitle]);
 
   if (!me || !dir) return null;
@@ -98,7 +100,7 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
   const viewing = shown && shown.version !== s.version ? shown : null;
   const values = viewing?.values ?? s.values;
   const signatures = viewing?.signatures ?? s.signatures;
-  const highlight = viewing ? undefined : new Set((versions.find((v) => v.version === s.version)?.changes ?? []).map((c) => c.fieldId.split(".").slice(0, 2).join(".")).flatMap((x) => [x, x.split(".")[0]]));
+  const highlight = viewing ? undefined : new Set((versions.find((v) => v.version === s.version && v.kind !== "signature")?.changes ?? []).map((c) => c.fieldId.split(".").slice(0, 2).join(".")).flatMap((x) => [x, x.split(".")[0]]));
   const supervisors = project ? ([project.superintendentId, project.pmId, ...project.personnelIds.filter((pid) => dir.employees.find((e) => e.id === pid)?.roles.includes("foreman"))].filter(Boolean) as string[]) : [];
 
   async function revise() {
@@ -106,6 +108,18 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
     const d = await startRevision(s, me!);
     router.push(`/forms/fill/?d=${d.id}`);
   }
+
+  /** An approval is one sheet: sign as yourself and it's sent. */
+  async function approve(sig: Signature) {
+    if (!engine || !me) return;
+    const payload: SignaturePayload = { submissionId: s.id, signatures: [sig], signedBy: me.id, signedByName: `${me.firstName} ${me.lastName}` };
+    await engine.enqueue({ kind: "signature", refId: s.id, label: `${template.name} · approval`, projectId: s.projectId, payload, idempotencyKey: `sig-${uuid()}` });
+    setApproving(null);
+    toast(navigator.onLine ? "Approved" : `Approval saved on this ${deviceWord()}. It sends when you have signal.`, "ok");
+  }
+
+  const canApprove = !viewing && myApprovals.length > 0 && pendingHere.length === 0;
+  const approveLabel = myApprovals.length === 1 ? myApprovals[0].label : "Approval";
 
   async function sendSignatures() {
     if (!engine || !me || !newSigs.length) return;
@@ -146,9 +160,16 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
           </header>
 
           {/* Phones: the record's actions sit under its title, not at the bottom of a long page. */}
+          {canApprove && (
+            <div className="mb-2 lg:hidden">
+              <Button variant="primary" size="lg" block icon="sign" onClick={() => setApproving(myApprovals[0])} data-testid="approve">
+                Approve
+              </Button>
+            </div>
+          )}
           <div className="mb-6 flex gap-2 lg:hidden">
             <Button
-              variant="primary"
+              variant={canApprove ? "secondary" : "primary"}
               size="lg"
               icon="download"
               className="flex-1"
@@ -314,11 +335,16 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
                       {waiting.map((n) => n.label).join(", ")}: waiting on <b>{s.submittedByName}</b>, who signs from their own sign-in.
                     </p>
                   )}
-                  {collectable.length > 0 && (
-                    <Button variant="primary" size="lg" icon={onlyApprovals ? "sign" : "pen"} className="mt-3" onClick={() => setCollecting(true)} data-testid="collect-signatures">
-                      {onlyApprovals ? "Review and approve" : "Collect signatures"}
-                    </Button>
-                  )}
+                  {collectable.length > 0 &&
+                    (onlyApprovals ? (
+                      <Button variant="primary" size="lg" icon="sign" className="mt-3" onClick={() => setApproving(myApprovals[0])} disabled={!canApprove} data-testid="approve-bottom">
+                        Approve
+                      </Button>
+                    ) : (
+                      <Button variant="primary" size="lg" icon="pen" className="mt-3" onClick={() => setCollecting(true)} data-testid="collect-signatures">
+                        Collect signatures
+                      </Button>
+                    ))}
                 </div>
               ) : (
                 <>
@@ -356,8 +382,18 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
         <aside className="mt-10 lg:mt-0 lg:pt-2">
           <div className="space-y-2 lg:sticky lg:top-6">
             <div className="hidden space-y-2 lg:block">
+              {canApprove && (
+                <div className="pb-3">
+                  <Button variant="primary" size="lg" block icon="sign" onClick={() => setApproving(myApprovals[0])} data-testid="approve">
+                    Approve
+                  </Button>
+                  <p className="mt-2 text-[13.5px] leading-snug text-ink-3">
+                    {approveLabel}. Filed by {s.submittedByName}; you sign as yourself.
+                  </p>
+                </div>
+              )}
               <Button
-                variant="primary"
+                variant={canApprove ? "secondary" : "primary"}
                 size="lg"
                 block
                 icon="download"
@@ -383,7 +419,21 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
                 History
               </h2>
               <ol className="relative border-l border-hair pl-5">
-                {(versions.length ? [...versions].reverse() : []).map((v) => (
+                {(versions.length ? [...versions].reverse() : []).map((v) =>
+                  v.kind === "signature" ? (
+                    // A signature added to a version: an approval or a re-signing. The content didn't change.
+                    <li key={v.id} className="relative pb-6 last:pb-0" data-testid="history-signature">
+                      <span className="absolute top-1.5 -left-[24px] h-2 w-2 rounded-full bg-paper ring-[1.5px] ring-ink-4" />
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[14.5px] font-semibold">{signatureEventTitle(v.reason)}</span>
+                        <span className="tnum text-[12.5px] text-ink-3">{fmtDateTime(v.editedAt)}</span>
+                      </div>
+                      <div className="text-[14px] text-ink-2">
+                        {v.editedByName}
+                        {signatureEventDetail(v.reason)}
+                      </div>
+                    </li>
+                  ) : (
                   <li key={v.id} className="relative pb-6 last:pb-0">
                     <span className={cx("absolute top-1.5 -left-[25px] h-2.5 w-2.5 rounded-full ring-4 ring-paper", v.version === s.version ? "bg-accent" : "bg-hair-2")} />
                     <div className="flex items-baseline justify-between gap-2">
@@ -415,7 +465,8 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
                       </button>
                     )}
                   </li>
-                ))}
+                  ),
+                )}
                 {versions.length === 0 && <li className="text-[14px] text-ink-3">Submitted {fmtDateTime(s.submittedAt)} by {s.submittedByName}. No revisions.</li>}
               </ol>
             </section>
@@ -423,6 +474,38 @@ function RecordView({ s, versions, filed }: { s: Submission; versions: Submissio
         </aside>
       </div>
       <ActionSheet action={openAction} onClose={() => setOpenAction(null)} />
+      {approving && (
+        <SignSheet
+          key={approving.id}
+          slot={approving}
+          onClose={() => setApproving(null)}
+          me={me}
+          employees={dir.employees}
+          crew={[]}
+          supervisors={[]}
+          roster={[]}
+          named={null}
+          signed={[]}
+          confirmLabel="Approve and sign"
+          onSign={approve}
+        />
+      )}
     </Screen>
   );
+}
+
+/** "Approved (Supervisor approval)" -> "Approved"; "Re-signed after version 2" -> "Re-signed". */
+function signatureEventTitle(reason: string) {
+  if (reason.startsWith("Approved")) return "Approved";
+  if (reason.startsWith("Re-signed")) return "Re-signed";
+  return "Signed";
+}
+
+function signatureEventDetail(reason: string) {
+  const m = reason.match(/^Approved \((.+)\)$/);
+  if (m) return ` · ${m[1]}`;
+  const r = reason.match(/^Re-signed (after version \d+)$/);
+  if (r) return ` · ${r[1]}`;
+  const g = reason.match(/^Signed: (.+)$/);
+  return g ? ` · ${g[1]}` : "";
 }

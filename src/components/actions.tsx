@@ -10,7 +10,7 @@ import { useApp } from "@/lib/app/store";
 import type { ActionClosePayload } from "@/lib/data/adapter";
 import type { Attachment, CorrectiveAction } from "@/lib/data/types";
 import { blobs } from "@/lib/device/db";
-import { actionOverdue } from "@/lib/forms/engine";
+import { actionOverdue, actionTitle } from "@/lib/forms/engine";
 import { findTemplate } from "@/lib/forms/templates";
 import { addAttachment } from "@/lib/media";
 import { uuid } from "@/lib/sync/engine";
@@ -38,6 +38,27 @@ export function dueText(a: CorrectiveAction) {
   return actionOverdue(a, todayYmd()) ? `overdue, ${fmtDate(a.due)}` : `due ${fmtDate(a.due)}`;
 }
 
+/**
+ * The order people work actions in. Open: overdue first, then by due date (no date last), newest raised first on a tie.
+ * Closed: most recently closed first.
+ */
+export function sortActions(list: CorrectiveAction[]) {
+  const today = todayYmd();
+  const rank = (a: CorrectiveAction) => (a.status === "closed" ? 2 : actionOverdue(a, today) ? 0 : 1);
+  return [...list].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (a.status === "closed"
+        ? String(b.closedAt ?? "").localeCompare(String(a.closedAt ?? ""))
+        : String(a.due ?? "9").localeCompare(String(b.due ?? "9")) || b.createdAt.localeCompare(a.createdAt)),
+  );
+}
+
+/** Raised in the last day: worth a "New" mark on the assignee's lists. */
+export function isNewAction(a: CorrectiveAction) {
+  return a.status === "open" && Date.now() - new Date(a.createdAt).getTime() < 24 * 3600_000;
+}
+
 /** One action in a list. Tapping it opens the action sheet. */
 export function ActionRow({ a, onOpen, showOwner = true }: { a: CorrectiveAction; onOpen: (a: CorrectiveAction) => void; showOwner?: boolean }) {
   const { employeeName, sync } = useApp();
@@ -47,7 +68,10 @@ export function ActionRow({ a, onOpen, showOwner = true }: { a: CorrectiveAction
     <li>
       <button type="button" onClick={() => onOpen(a)} className="flex min-h-[60px] w-full items-center gap-3 py-2.5 text-left" data-testid="action-row">
         <div className="min-w-0 flex-1">
-          <div className={cx("line-clamp-2 text-[15px] leading-snug font-semibold", a.status === "closed" && "text-ink-2")}>{a.issue}</div>
+          <div className={cx("line-clamp-2 text-[15px] leading-snug font-semibold", a.status === "closed" && "text-ink-2")}>
+            {isNewAction(a) && !showOwner && <span className="label-mono mr-1.5 align-[1px] text-accent-ink">New</span>}
+            {actionTitle(a)}
+          </div>
           <div className="tnum truncate text-[13px] text-ink-3">
             {a.projectNumber}
             {showOwner ? ` · ${a.ownerId ? employeeName(a.ownerId) : "Unassigned"}` : ""} ·{" "}
@@ -118,7 +142,7 @@ function ActionBody({ a, d, set }: { a: CorrectiveAction; d: CloseDraft; set: (p
         <span>·</span>
         <span className="truncate">{a.projectName}</span>
       </div>
-      <h3 className="mt-2 text-[21px] leading-snug font-semibold tracking-[-0.015em]">{a.issue}</h3>
+      <h3 className="mt-2 text-[21px] leading-snug font-semibold tracking-[-0.015em]">{actionTitle(a)}</h3>
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <ActionStatus a={a} pending={pending} />
       </div>
@@ -185,7 +209,10 @@ function ActionBody({ a, d, set }: { a: CorrectiveAction; d: CloseDraft; set: (p
             <GrowingTextarea className="field" rows={2} value={d.note} onChange={(e) => set({ note: e.target.value })} placeholder="e.g. Carts moved to the laydown room; stair 2 clear" data-testid="close-note" />
           </label>
           <div className="mt-4">
-            <span className="mb-2 block text-[15px] font-medium">After photo</span>
+            <span className="mb-2 block text-[15px] font-medium">
+              After photo {a.photos.length > 0 && <span className="text-accent-ink">*</span>}
+            </span>
+            {a.photos.length > 0 && d.photos.length === 0 && <p className="-mt-1 mb-2 text-[14px] text-ink-3">The inspector photographed this, so the close shows the fix.</p>}
             {d.photos.length > 0 && (
               <ul className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
                 {d.photos.map((p) => (
@@ -243,8 +270,9 @@ function SheetFooter({ a, d, onClose }: { a: CorrectiveAction; d: CloseDraft; on
         Done
       </Button>
     );
+  const needsPhoto = a.photos.length > 0 && d.photos.length === 0;
   async function close() {
-    if (!engine || !me || !d.note.trim()) return;
+    if (!engine || !me || !d.note.trim() || needsPhoto) return;
     setBusy(true);
     const payload: ActionClosePayload = {
       actionId: a.id,
@@ -260,8 +288,8 @@ function SheetFooter({ a, d, onClose }: { a: CorrectiveAction; d: CloseDraft; on
     onClose();
   }
   return (
-    <Button variant="primary" block size="lg" icon="check" disabled={!d.note.trim()} loading={busy} onClick={close} data-testid="close-action">
-      Mark closed
+    <Button variant="primary" block size="lg" icon="check" disabled={!d.note.trim() || needsPhoto} loading={busy} onClick={close} data-testid="close-action">
+      {needsPhoto && d.note.trim() ? "Add an after photo to close" : "Mark closed"}
     </Button>
   );
 }

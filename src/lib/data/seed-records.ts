@@ -729,6 +729,23 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
     s.values = after;
     s.signatures = finalSigs;
     s.version = 2;
+    // The re-signing is an event on version 2, not a version of its own.
+    if (resigned)
+      versions.push({
+        id: `${s.id}-v2-s1`,
+        submissionId: s.id,
+        version: 2,
+        kind: "signature",
+        values: after,
+        signatures: finalSigs,
+        attachments: s.attachments,
+        editedBy: list[0]?.signerId ?? reviser.id,
+        editedByName: list[0]?.signerName ?? name(reviser.id),
+        editedAt: resignAt.toISOString(),
+        reason: "Re-signed after version 2",
+        changes: [],
+        invalidatedSignatureIds: [],
+      });
     s.revisedAt = revisedAt.toISOString();
     s.revisedBy = reviser.id;
     s.revisedByName = name(reviser.id);
@@ -738,7 +755,7 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
       submissionId: s.id,
       version: 2,
       values: after,
-      signatures: finalSigs,
+      signatures: voided,
       attachments: s.attachments,
       editedBy: reviser.id,
       editedByName: name(reviser.id),
@@ -774,9 +791,10 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
     versions.push(
       { id: `${s.id}-v1`, submissionId: s.id, version: 1, values: s.values, signatures: s.signatures, attachments: s.attachments, editedBy: s.submittedBy, editedByName: s.submittedByName, editedAt: s.submittedAt, reason: "Original submission", changes: [], invalidatedSignatureIds: [] },
       {
-        id: `${s.id}-v2`,
+        id: `${s.id}-v1-s1`,
         submissionId: s.id,
-        version: 2,
+        version: 1,
+        kind: "signature",
         values: s.values,
         signatures: [...s.signatures, ...added],
         attachments: s.attachments,
@@ -789,7 +807,6 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
       },
     );
     s.signatures = [...s.signatures, ...added];
-    s.version = 2;
     s.status = completionStatus(t, s.signatures, s.values);
   }
 

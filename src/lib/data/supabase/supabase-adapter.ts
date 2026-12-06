@@ -367,7 +367,7 @@ export class SupabaseAdapter implements DataAdapter {
   }
 
   async listVersions(submissionId: string) {
-    const rows = await run(this.sb.from("submission_versions").select("*").eq("submission_id", submissionId).order("version"));
+    const rows = await run(this.sb.from("submission_versions").select("*").eq("submission_id", submissionId).order("version").order("edited_at"));
     return (rows as VersionRow[]).map(toVersion);
   }
 

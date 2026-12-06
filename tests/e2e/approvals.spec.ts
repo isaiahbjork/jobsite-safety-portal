@@ -57,13 +57,49 @@ test("approval: a foreman's JHA goes to the superintendent, who approves it from
   await pending.getByRole("link").first().click(); // newest first: the one just filed
   await page.waitForURL(/forms\/view/);
   await expect(page.getByTestId("your-approval")).toContainText("Your approval is needed");
-  await page.getByTestId("collect-signatures").click();
-  await page.getByTestId("sign-supervisor").click();
+  // Approve sits at the top of the record (the right rail on a desk) and is one sheet: sign, and it's sent.
+  const approve = page.getByTestId("approve").filter({ visible: true });
+  await expect(approve).toBeInViewport();
+  await approve.click();
   await expect(page.getByRole("dialog")).toContainText("Signing as Dana Whitfield");
   await sign(page);
-  await page.getByTestId("send-signatures").click();
   await expect(page.getByText("Complete").first()).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText(/Approved \(Supervisor approval\)/)).toBeVisible();
+  // An approval is a signature on version 1, not a new version.
+  await expect(page.getByTestId("history-signature").first()).toContainText("Approved");
+  await expect(page.getByTestId("history-signature").first()).toContainText("Dana Whitfield");
+  await expect(page.getByText(/^Version 1$/).first()).toBeVisible();
+  await expect(page.getByText(/^Version 2$/)).toHaveCount(0);
+});
+
+test("a visitor can't sign the crew review under a name on the roster", async ({ page }) => {
+  await signInAs(page, "foreman");
+  await page.getByTestId("quick-jha").click();
+  await page.waitForURL(/forms\/fill/);
+  // Leave only Marcus on the crew, so the crew review is a visitor sign-in.
+  const crew = page.getByRole("list", { name: "Crew on this task" }).getByRole("checkbox");
+  for (let i = (await crew.count()) - 1; i >= 0; i--) {
+    const box = crew.nth(i);
+    if (/Marcus Reyes/.test((await box.textContent()) ?? "")) continue;
+    if ((await box.getAttribute("aria-checked")) === "true") await box.click();
+  }
+  await page.getByTestId("sign-crew").click();
+  await page.getByRole("textbox", { name: "Signer name" }).fill("dana  whitfield");
+  await expect(page.getByTestId("visitor-clash")).toContainText("Dana Whitfield is on the company roster");
+  await expect(page.getByTestId("confirm-signature")).toBeDisabled();
+  await page.getByRole("textbox", { name: "Signer name" }).fill("Ray Ellison");
+  await expect(page.getByTestId("visitor-clash")).toHaveCount(0);
+});
+
+test("the person assigned reaches every action of theirs from home, overdue first", async ({ page }) => {
+  await signInAs(page, "foreman");
+  const assigned = page.getByTestId("assigned-to-you");
+  await expect(assigned).toBeVisible();
+  await assigned.getByTestId("assigned-to-you-all").click();
+  await page.waitForURL(/\/actions\/$/);
+  const open = page.getByTestId("my-open-actions").getByTestId("action-row");
+  await expect(open.first()).toBeVisible();
+  const total = await open.count();
+  await expect(page.getByTestId("my-open-actions").locator("h2")).toContainText(String(total));
 });
 
 test("corrective action: closed with a note and an after photo, without touching the inspection", async ({ page }) => {

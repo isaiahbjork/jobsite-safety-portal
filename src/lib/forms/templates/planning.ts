@@ -61,7 +61,7 @@ export const jha: FormTemplate = {
           minRows: 1,
           required: true,
           columns: [
-            { id: "step", label: "Step", type: "text", required: true },
+            { id: "step", label: "Step", type: "textarea", required: true },
             { id: "hazards", label: "Hazards", type: "textarea", required: true },
             { id: "controls", label: "Controls", type: "textarea", required: true },
             { id: "risk", label: "Risk", type: "select", options: RISK, required: true },
@@ -243,8 +243,8 @@ export const craneLift: FormTemplate = {
   ],
   signatures: [
     { id: "supervisor", label: "Lift supervisor", who: "submitter", required: true, covers: "all", attestation: "This lift is planned within the crane’s rated capacity." },
-    { id: "operator", label: "Crane operator", who: "worker", required: true, covers: ["load", "site"], attestation: "I reviewed the load chart and conditions." },
-    { id: "rigger", label: "Rigger / signal person", who: "worker", required: true, covers: ["load", "site"], attestation: "I inspected the rigging for this load." },
+    { id: "operator", label: "Crane operator", who: "worker", namedBy: "operator", independent: true, required: true, covers: ["crew", "load", "site"], attestation: "I reviewed the load chart and conditions." },
+    { id: "rigger", label: "Rigger / signal person", who: "worker", namedBy: "signal", independent: true, required: true, covers: ["crew", "load", "site"], attestation: "I inspected the rigging for this load." },
     { id: "pm", label: "PM sign-off (critical lift)", who: "pm", requiredWhenWarn: "capacity_used", covers: "all", attestation: "I reviewed this critical lift plan and the pre-lift meeting, and approve it." },
   ],
 };

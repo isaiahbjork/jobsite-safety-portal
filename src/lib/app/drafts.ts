@@ -55,6 +55,7 @@ export async function startDraft(templateId: string, project: Project, me: Emplo
     updatedAt: now.toISOString(),
     state: "editing",
     ownerId: me.id,
+    untouched: true,
   };
   await drafts.put(draft);
   return draft;
@@ -121,7 +122,7 @@ export async function submitDraft(draft: Draft, engine: SyncEngine, reason?: str
   const values = pruneHidden(template, draft.values);
   const mediaIds = draft.attachments.map((a) => a.id);
   const label = `${template.name} · ${draft.context.project.number}`;
-  await drafts.put({ ...draft, values, state: "queued", updatedAt: new Date().toISOString() });
+  await drafts.put({ ...draft, values, state: "queued", untouched: undefined, updatedAt: new Date().toISOString() });
 
   if (draft.revisionOf) {
     const payload: RevisionPayload = {

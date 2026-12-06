@@ -61,7 +61,7 @@ export const orientation: FormTemplate = {
     },
   ],
   signatures: [
-    { id: "worker", label: "Worker", who: "worker", required: true, covers: "all", attestation: "I received this orientation and will follow the site rules." },
+    { id: "worker", label: "Worker", who: "worker", namedBy: "worker_name", independent: true, required: true, covers: "all", attestation: "I received this orientation and will follow the site rules." },
     { id: "given_by", label: "Orientation given by", who: "submitter", required: true, covers: "all", attestation: "I covered the topics above." },
   ],
 };
@@ -167,7 +167,7 @@ export const incident: FormTemplate = {
   signatures: [
     { id: "reporter", label: "Reported by", who: "submitter", required: true, covers: "all", attestation: "This account is accurate to the best of my knowledge." },
     { id: "supervisor", label: "Supervisor review", who: "supervisor", required: true, covers: "all", attestation: "I reviewed this report." },
-    { id: "injured", label: "Injured person", who: "worker", covers: ["what", "person"], attestation: "This describes what happened to me." },
+    { id: "injured", label: "Injured person", who: "worker", namedBy: "person_name", covers: ["what", "person"], attestation: "This describes what happened to me." },
   ],
 };
 

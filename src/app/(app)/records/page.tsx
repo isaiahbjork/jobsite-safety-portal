@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { ActionRow, ActionSheet, ActionStatus, dueText, todayYmd } from "@/components/actions";
+import { ActionRow, ActionSheet, ActionStatus, dueText, sortActions, todayYmd } from "@/components/actions";
 import { usePdf } from "@/components/form/record";
 import { Icon } from "@/components/icons";
 import { Screen } from "@/components/shell";
 import { Button, Chips, Empty, IconButton, Pill, Segmented, Sheet, Spinner, cx, fmtDate } from "@/components/ui";
 import { useApp } from "@/lib/app/store";
 import type { CompletionStatus, CorrectiveAction, RecordQuery, Submission } from "@/lib/data/types";
-import { actionOverdue, awaitingApprovalOnly, cellText, computeValue, eachField, formatValueFull, summarize, type Lookups } from "@/lib/forms/engine";
+import { RECORD_STATE_LABEL, actionOverdue, actionTitle, awaitingApprovalOnly, cellText, recordState, computeValue, eachField, formatValueFull, summarize, type Lookups } from "@/lib/forms/engine";
 import type { Field, FormTemplate, TableRow } from "@/lib/forms/schema";
 import { TEMPLATES, findTemplate } from "@/lib/forms/templates";
 import { downloadBytes } from "@/lib/pdf/form-pdf";
@@ -310,7 +310,7 @@ function Records() {
         const { bytes, name } = await build(s);
         z.file(`${s.context.project.number}/${name}`, bytes);
         const t = findTemplate(s.templateId);
-        csv.push([s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, s.formDate, s.submittedByName, s.submittedAt, s.status, String(s.version), `${s.context.project.number}/${name}`].map(esc).join(","));
+        csv.push([s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, s.formDate, s.submittedByName, s.submittedAt, t ? RECORD_STATE_LABEL[recordState(t, s)] : s.status, String(s.version), `${s.context.project.number}/${name}`].map(esc).join(","));
         setZip({ done: i + 1, total: subs.length });
       }
       z.file("index.csv", csv.join("\n"));
@@ -345,7 +345,7 @@ function Records() {
         ...rows.map((s) => {
           const t = findTemplate(s.templateId);
           return [
-            s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, dir?.divisions.find((d) => d.id === s.divisionId)?.name ?? "", s.formDate, s.submittedByName, s.submittedAt, local(s.submittedAt), s.status, String(s.version), s.revisedByName ?? "", s.revisedAt ?? "", String(openActions.get(s.id) ?? 0),
+            s.id, t?.name ?? s.templateId, s.context.project.number, s.context.project.name, dir?.divisions.find((d) => d.id === s.divisionId)?.name ?? "", s.formDate, s.submittedByName, s.submittedAt, local(s.submittedAt), t ? RECORD_STATE_LABEL[recordState(t, s)] : s.status, String(s.version), s.revisedByName ?? "", s.revisedAt ?? "", String(openActions.get(s.id) ?? 0),
             t ? summarize(t, s.values, lookups, { full: true }) : "",
             ...fields.map((f) => (t ? exportValue(t, f, s.values[f.id], s.values, lookups) : "")),
           ];
@@ -581,7 +581,7 @@ function Records() {
                     </Button>
                   )}
                   {selected.size === 0 && list && list.some((r) => r.templateId === "daily-report") && (
-                    <Button size="sm" variant="ghost" icon="people" onClick={() => exportHours(list)} className="hidden h-11 sm:inline-flex" data-testid="export-hours">
+                    <Button size="sm" variant="ghost" icon="people" onClick={() => exportHours(list)} className="h-11 max-sm:hidden" data-testid="export-hours">
                       Crew hours
                     </Button>
                   )}
@@ -820,11 +820,14 @@ function ActionsView({
   }, [adapter, state, projectId, syncTick]);
   const needle = text.trim().toLowerCase();
   const owners = useMemo(() => [...new Set((list ?? []).map((a) => a.ownerId).filter((x): x is string => !!x))].sort((a, b) => employeeName(a).localeCompare(employeeName(b))), [list, employeeName]);
-  const shown = (list ?? []).filter(
-    (a) =>
-      (!owner || (owner === "me" ? a.ownerId === me?.id : a.ownerId === owner)) &&
-      (!needle || [a.issue, a.note, a.projectNumber, a.projectName, a.ownerId ? employeeName(a.ownerId) : "", a.closeNote ?? "", a.createdByName].join(" ").toLowerCase().includes(needle)),
+  const shown = sortActions(
+    (list ?? []).filter(
+      (a) =>
+        (!owner || (owner === "me" ? a.ownerId === me?.id : a.ownerId === owner)) &&
+        (!needle || [a.issue, a.note, a.projectNumber, a.projectName, a.ownerId ? employeeName(a.ownerId) : "", a.closeNote ?? "", a.createdByName, a.closedByName ?? ""].join(" ").toLowerCase().includes(needle)),
+    ),
   );
+  const closedView = state === "closed";
   const today = todayYmd();
   const overdue = shown.filter((a) => actionOverdue(a, today)).length;
   return (
@@ -841,6 +844,19 @@ function ActionsView({
             { value: "all", label: "All" },
           ]}
         />
+        <button
+          type="button"
+          aria-pressed={owner === "me"}
+          onClick={() => setOwner(owner === "me" ? "" : "me")}
+          data-testid="actions-mine"
+          className={cx(
+            "press inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-[14.5px] font-medium",
+            owner === "me" ? "bg-ink text-white" : "bg-surface shadow-[inset_0_0_0_1px_var(--color-hair-2)]",
+          )}
+        >
+          {owner === "me" && <Icon name="check" size={15} strokeWidth={2.4} />}
+          Assigned to me
+        </button>
         <select className="field field-sm min-h-11 w-auto min-w-0 flex-1 sm:flex-none" value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Assigned to" data-testid="actions-owner">
           <option value="">Anyone</option>
           <option value="me">Assigned to me</option>
@@ -882,10 +898,10 @@ function ActionsView({
             </colgroup>
             <thead>
               <tr className="label-mono h-10 [&>th]:font-medium">
-                <th>Due</th>
+                <th>{closedView ? "Closed" : "Due"}</th>
                 <th>Issue</th>
                 <th>Project</th>
-                <th>Assigned to</th>
+                <th>{closedView ? "Closed by" : "Assigned to"}</th>
                 <th>Status</th>
               </tr>
             </thead>
@@ -894,10 +910,12 @@ function ActionsView({
                 const late = actionOverdue(a, today);
                 return (
                   <tr key={a.id} className="h-[64px] cursor-pointer hover:bg-surface [&>td]:py-2.5" onClick={() => setOpenAction(a)} data-testid="action-tr">
-                    <td className={cx("tnum align-top whitespace-nowrap [&]:pt-3", late ? "font-semibold text-bad" : "text-ink-2")}>{a.due ? fmtDate(a.due) : "—"}</td>
+                    <td className={cx("tnum align-top whitespace-nowrap [&]:pt-3", late ? "font-semibold text-bad" : "text-ink-2")}>
+                      {closedView ? (a.closedAt ? fmtDate(a.closedAt) : "—") : a.due ? fmtDate(a.due) : "—"}
+                    </td>
                     <td className="pr-5">
                       <button className="line-clamp-2 text-left leading-snug font-semibold" onClick={(e) => (e.stopPropagation(), setOpenAction(a))}>
-                        {a.issue}
+                        {actionTitle(a)}
                       </button>
                       <span className="block truncate text-[13px] text-ink-3">
                         {findTemplate(a.templateId)?.name} · {fmtDate(a.formDate)} · {a.createdByName}
@@ -908,10 +926,13 @@ function ActionsView({
                         <span className="font-mono text-[13px] text-ink-3">{a.projectNumber}</span> {a.projectName}
                       </span>
                     </td>
-                    <td className="truncate pr-3">{a.ownerId ? employeeName(a.ownerId) : "—"}</td>
+                    <td className="truncate pr-3">
+                      {closedView ? (a.closedByName ?? "—") : a.ownerId ? employeeName(a.ownerId) : "—"}
+                      {closedView && a.ownerId && a.closedBy !== a.ownerId && <span className="block truncate text-[12.5px] text-ink-3">for {employeeName(a.ownerId)}</span>}
+                    </td>
                     <td>
                       <ActionStatus a={a} />
-                      {a.status === "closed" && <span className="tnum mt-0.5 block text-[12.5px] text-ink-3">{dueText(a)}</span>}
+                      {a.status === "closed" && !closedView && <span className="tnum mt-0.5 block text-[12.5px] text-ink-3">{dueText(a)}{a.closedByName ? ` · ${a.closedByName}` : ""}</span>}
                     </td>
                   </tr>
                 );

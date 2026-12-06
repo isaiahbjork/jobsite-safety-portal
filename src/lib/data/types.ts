@@ -218,10 +218,16 @@ export interface FieldChange {
   after: string;
 }
 
+/**
+ * A history entry. "edit" entries are versions: the content changed (the original submission is version 1).
+ * "signature" entries are signatures added to a version (an approval, a re-signing): the content didn't change,
+ * so they carry the version they signed and never bump it.
+ */
 export interface SubmissionVersion {
   id: string;
   submissionId: string;
   version: number;
+  kind?: "edit" | "signature";
   values: FormValues;
   signatures: Signature[];
   attachments: Attachment[];
@@ -247,6 +253,8 @@ export interface Draft {
   ownerId?: string;
   /** "editing" until submitted; "queued" once it sits in the outbox. */
   state: "editing" | "queued";
+  /** Opened but nothing entered yet: kept out of the draft lists, and dropped when the person backs out. */
+  untouched?: boolean;
   /** Set when the draft is a revision of a submitted form. */
   revisionOf?: { submissionId: string; baseVersion: number };
 }

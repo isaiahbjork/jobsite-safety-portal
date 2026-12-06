@@ -12,7 +12,7 @@ import { Button, Empty, Sheet, Spinner, cx, deviceWord, fmtTime } from "@/compon
 import { filedOn, submitDraft } from "@/lib/app/drafts";
 import { useApp } from "@/lib/app/store";
 import { getPosition, getWeather } from "@/lib/conditions";
-import type { Draft, ProjectActivity, Submission } from "@/lib/data/types";
+import type { Draft, FormValues, ProjectActivity, Submission } from "@/lib/data/types";
 import { blobs, draftOwner, drafts } from "@/lib/device/db";
 import {
   diffValues,
@@ -84,7 +84,7 @@ function Editor({ initial }: { initial: Draft }) {
   const [errorStep, setErrorStep] = useState(0);
   const [original, setOriginal] = useState<Submission | null>(null);
   const [alreadyFiled, setAlreadyFiled] = useState<Submission | null>(null);
-  const [talks, setTalks] = useState<ProjectActivity[]>([]);
+  const [talks, setTalks] = useState<ProjectActivity[] | null>(null);
   const dirty = useRef(false);
 
   const project = dir?.projects.find((p) => p.id === draft.projectId) ?? null;
@@ -112,10 +112,10 @@ function Editor({ initial }: { initial: Draft }) {
     adapter
       .projectActivity(`${since.getFullYear()}-${pad2(since.getMonth() + 1)}-${pad2(since.getDate())}`)
       .then((a) => setTalks(a.filter((x) => x.templateId === "toolbox-talk" && x.projectId === initial.projectId)))
-      .catch(() => setTalks([]));
+      .catch(() => setTalks(null));
   }, [asksToolbox, adapter, initial.projectId]);
   const reportDay = typeof draft.values.report_date === "string" ? (draft.values.report_date as string) : draft.startedAt.slice(0, 10);
-  const talkOnFile = talks.find((t) => t.formDate === reportDay);
+  const talkOnFile = talks?.find((t) => t.formDate === reportDay);
   // Answer it from the record when the talk is on file and nobody has answered yet.
   useEffect(() => {
     if (asksToolbox && talkOnFile && draftRef.current.values.toolbox_held === undefined && !draftRef.current.revisionOf) setValueRef.current("toolbox_held", true);
@@ -128,7 +128,7 @@ function Editor({ initial }: { initial: Draft }) {
     setSaving(true);
     const t = setTimeout(async () => {
       const updatedAt = new Date().toISOString();
-      await drafts.put({ ...draft, updatedAt });
+      await drafts.put({ ...draft, updatedAt, untouched: pristine(draft) || undefined });
       dirty.current = false;
       setSaving(false);
       setSavedAt(updatedAt);
@@ -150,6 +150,15 @@ function Editor({ initial }: { initial: Draft }) {
   }, []);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  // Nothing entered yet: only the system's own context (GPS, weather) or the toolbox answer it fills from the record.
+  const pristine = useCallback(
+    (d: Draft) => {
+      if (!initial.untouched || d.signatures.length || d.attachments.length) return false;
+      const strip = (v: FormValues) => JSON.stringify({ ...v, toolbox_held: undefined });
+      return strip(d.values) === strip(initial.values);
+    },
+    [initial],
+  );
 
   // Every change keeps the derived parts in step: a corrective action per item at risk, and (on a new form)
   // no crew signatures from people who were unticked after signing.
@@ -287,6 +296,11 @@ function Editor({ initial }: { initial: Draft }) {
     if (!engine) return;
     setSubmitting(true);
     const d = { ...draftRef.current, updatedAt: new Date().toISOString() };
+    // "Toolbox talk held? Yes" is checked against the talks on file, and the answer goes on the record.
+    if (asksToolbox && talks !== null) {
+      const { toolbox_on_file: _, ...rest } = d.values;
+      d.values = d.values.toolbox_held === true ? { ...rest, toolbox_on_file: !!talkOnFile } : rest;
+    }
     await drafts.put(d);
     await submitDraft(d, engine, reason);
     toast(
@@ -313,7 +327,11 @@ function Editor({ initial }: { initial: Draft }) {
     <Screen
       wide
       title={isRevision ? `Revise ${template.name}` : template.name}
-      back={() => router.back()}
+      back={async () => {
+        // Opened and backed out of: no draft left behind.
+        if (!isRevision && pristine(draftRef.current)) await drafts.delete(draftRef.current.id);
+        router.back();
+      }}
       actions={
         <button
           onClick={() => setConfirmDiscard(true)}

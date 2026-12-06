@@ -2,7 +2,7 @@
 // Same interface and same rules as SupabaseAdapter; documented differences are in the README.
 
 import { DEFAULT_ROLE_TILES, canAccessProject, canReviseRecords, hasTile, type RoleTileMatrix } from "../../access";
-import { completionStatus, diffValues, firstSignerError, invalidateSignatures, isApproval, syncActions, validate, voidRemovedCrew } from "../../forms/engine";
+import { completionStatus, diffValues, firstSignerError, invalidateSignatures, isApproval, syncActions, validate, voidRemovedCrew, type RosterEntry } from "../../forms/engine";
 import { findTemplate } from "../../forms/templates";
 import { NetworkError, RejectedError, type OutboxItem, type PushResult } from "../../sync/engine";
 import type { ActionClosePayload, DataAdapter, Directory, MediaSource, ResetEmail, RevisionPayload, SignaturePayload, SubmissionPayload } from "../adapter";
@@ -14,7 +14,7 @@ import LIBRARY from "../library.json";
 import type { ActionQuery, CorrectiveAction, Division, Employee, LibraryDocument, Project, ProjectActivity, RecordQuery, Submission, SubmissionVersion, ToolboxTopic } from "../types";
 import { getMeta, serverDb, setMeta, SERVER_DB, resetServerDbHandle, type ServerDb } from "./server-db";
 
-export const SEED_VERSION = 12;
+export const SEED_VERSION = 13;
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export interface LocalAdapterOptions {
@@ -437,7 +437,7 @@ export class LocalAdapter implements DataAdapter {
     const s = await this.getSubmission(submissionId);
     if (!s) return [];
     const db = await this.db();
-    return (await db.getAllFromIndex("versions", "bySubmission", submissionId)).sort((a, b) => a.version - b.version);
+    return (await db.getAllFromIndex("versions", "bySubmission", submissionId)).sort((a, b) => a.version - b.version || a.editedAt.localeCompare(b.editedAt));
   }
 
   async mediaBlob(id: string) {
@@ -539,7 +539,7 @@ export class LocalAdapter implements DataAdapter {
     if (!canAccessProject(me, project, managed)) throw new RejectedError("You’re not assigned to this project");
     const check = validate(template, submission.values, submission.signatures, { submitterId: submission.submittedBy });
     if (!check.valid) throw new RejectedError("Form is incomplete");
-    const signerErr = firstSignerError(template, submission.signatures, { submittedBy: me.id, actorId: me.id, values: submission.values, project });
+    const signerErr = firstSignerError(template, submission.signatures, { submittedBy: me.id, actorId: me.id, values: submission.values, project, roster: await this.roster() });
     if (signerErr) throw new RejectedError(signerErr);
     if (template.onePerProjectDay) {
       const same = (await db.getAll("submissions")).find((x) => x.templateId === template.id && x.projectId === submission.projectId && x.formDate === submission.formDate);
@@ -608,7 +608,7 @@ export class LocalAdapter implements DataAdapter {
     const known = new Set(afterVoid.map((s) => s.id));
     const added = p.signatures.filter((s) => !known.has(s.id) && s.valid);
     const project = await db.get("projects", current.projectId);
-    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: p.values, project });
+    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: p.values, project, roster: await this.roster() });
     if (signerErr) throw new RejectedError(signerErr);
     const signatures = [...afterVoid, ...added];
     const version = current.version + 1;
@@ -658,7 +658,7 @@ export class LocalAdapter implements DataAdapter {
     const known = new Set(current.signatures.map((s) => s.id));
     const added = p.signatures.filter((s) => !known.has(s.id));
     const project = await db.get("projects", current.projectId);
-    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: current.values, project });
+    const signerErr = firstSignerError(template, added, { submittedBy: current.submittedBy, actorId: me.id, values: current.values, project, roster: await this.roster() });
     if (signerErr) throw new RejectedError(signerErr);
     // A single-signer slot that already holds a valid signature is closed: no second approval on top of the first.
     const taken = added.find((g) => {
@@ -668,7 +668,7 @@ export class LocalAdapter implements DataAdapter {
     if (taken) throw new RejectedError(`“${template.signatures.find((x) => x.id === taken.slot)?.label ?? taken.slot}” is already signed`);
     const signatures = [...current.signatures, ...added];
     const now = new Date().toISOString();
-    const version = current.version + 1;
+    const version = current.version; // signatures don't change the content, so the version stays
     const labels = [...new Set(added.map((g) => template.signatures.find((x) => x.id === g.slot)!))];
     const approvals = labels.filter(isApproval);
     const resigned = added.some((g) => current.signatures.some((o) => o.slot === g.slot && !o.valid && o.signerId === g.signerId));
@@ -677,14 +677,16 @@ export class LocalAdapter implements DataAdapter {
       : resigned
         ? `Re-signed after version ${current.version}`
         : `Signed: ${labels.map((x) => x.label).join(", ")}`;
-    const next: Submission = { ...current, signatures, status: completionStatus(template, signatures, current.values), version };
+    const next: Submission = { ...current, signatures, status: completionStatus(template, signatures, current.values) };
     await this.ensureV1(current);
+    const events = (await db.getAllFromIndex("versions", "bySubmission", current.id)).filter((v) => v.kind === "signature").length;
     const tx = db.transaction(["submissions", "versions", "receipts"], "readwrite");
     await tx.objectStore("submissions").put(next);
     await tx.objectStore("versions").put({
-      id: `${current.id}-v${version}`,
+      id: `${current.id}-v${version}-s${events + 1}`,
       submissionId: current.id,
       version,
+      kind: "signature",
       values: current.values,
       signatures,
       attachments: current.attachments,
@@ -716,6 +718,7 @@ export class LocalAdapter implements DataAdapter {
     if (!canClose) throw new RejectedError("Only the person assigned, or the project’s supervisors, can close this action");
     if (a.status === "closed") throw new RejectedError(`${a.closedByName ?? "Someone"} closed this action already`);
     if (!p.note.trim()) throw new RejectedError("Say what was done");
+    if (a.photos.length > 0 && p.photos.length === 0) throw new RejectedError("Add an after photo: the inspector photographed this one");
     await this.upload(p.mediaIds, media);
     const now = new Date().toISOString();
     const next: CorrectiveAction = { ...a, status: "closed", closedAt: now, closedBy: me.id, closedByName: `${me.firstName} ${me.lastName}`, closeNote: p.note.trim(), closePhotos: p.photos };
@@ -724,6 +727,12 @@ export class LocalAdapter implements DataAdapter {
     await tx.objectStore("receipts").put({ idempotencyKey: item.idempotencyKey, serverId: a.id, at: now });
     await tx.done;
     return { serverId: a.id, duplicate: false };
+  }
+
+  /** Everyone on the company roster, for named-worker slots and visitor names. */
+  private async roster(): Promise<RosterEntry[]> {
+    const db = await this.db();
+    return (await db.getAll("employees")).filter((e) => e.active).map((e) => ({ id: e.id, name: `${e.firstName} ${e.lastName}` }));
   }
 
   /** Seeded rows that were never revised have no version rows yet; write v1 before the first change. */

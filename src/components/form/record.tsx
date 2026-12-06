@@ -6,7 +6,7 @@ import { useCallback } from "react";
 import { useApp } from "@/lib/app/store";
 import { COMPANY } from "@/lib/data/seed-directory";
 import type { Attachment, FormValues, Submission, SubmissionVersion } from "@/lib/data/types";
-import { cellText, checklistLabels, computeValue, formatValue, isEmpty, isVisible, type Lookups } from "@/lib/forms/engine";
+import { actionsTable, cellText, checklistLabels, computeValue, formatValue, isEmpty, isVisible, toolboxNotOnFile, type Lookups } from "@/lib/forms/engine";
 import type { ChecklistAnswer, Field, FormTemplate, TableRow } from "@/lib/forms/schema";
 import { buildFormPdf, downloadBytes, pdfFileName } from "@/lib/pdf/form-pdf";
 import { findTemplate } from "@/lib/forms/templates";
@@ -52,13 +52,14 @@ export function RecordBody({
                   const labels = checklistLabels(f);
                   return (
                     <div key={f.id} className="py-3">
-                      <dt className="pb-1 text-[14px] font-medium text-ink-3">{f.label}</dt>
+                      {/* A checklist named like its section doesn't show its name twice. */}
+                      <dt className={f.label.toLowerCase() === section.title.toLowerCase() ? "sr-only" : "pb-1 text-[14px] font-medium text-ink-3"}>{f.label}</dt>
                       <dd>
                         <ul className="space-y-1.5">
                           {f.items.map((item) => {
                             const a = answers[item.id];
                             return (
-                              <li key={item.id} className={cx("flex gap-3 text-[15px] leading-snug", highlight?.has(`${f.id}.${item.id}`) && "rounded-[6px] bg-sky-wash")}>
+                              <li key={item.id} className={cx("flex gap-3 text-[15px] leading-snug", highlight?.has(`${f.id}.${item.id}`) && "-mx-2 rounded-[6px] bg-accent-wash px-2 shadow-[inset_2px_0_0_var(--color-accent)]")}>
                                 <span
                                   className={cx(
                                     "mt-[1px] inline-flex h-[22px] w-[72px] shrink-0 items-center justify-center rounded-full text-[12px] font-semibold",
@@ -101,7 +102,7 @@ export function RecordBody({
                     );
                   };
                   return (
-                    <div key={f.id} className={cx("py-3", changed && "bg-sky-wash")}>
+                    <div key={f.id} className={cx("py-3", changed && "-mx-2 rounded-[8px] bg-accent-wash px-2 shadow-[inset_2px_0_0_var(--color-accent)]")}>
                       <dt className="pb-1.5 text-[14px] font-medium text-ink-3">{f.label}</dt>
                       {/* Phones: each row as a stacked group, so nothing is cut off or hidden off to the side. */}
                       <dd className="sm:hidden">
@@ -191,9 +192,9 @@ export function RecordBody({
                 const text = f.type === "computed" ? formatValue(template, f, null, values, lookups) : formatValue(template, f, v, values, lookups);
                 const warn = f.type === "computed" && f.warnAbove !== undefined && (computeValue(template, f, values) ?? 0) > f.warnAbove;
                 return (
-                  <div key={f.id} className={cx("grid gap-1 py-3 sm:grid-cols-[minmax(0,220px)_1fr] sm:gap-6", changed && "-mx-2 rounded-[8px] bg-sky-wash px-2")}>
+                  <div key={f.id} className={cx("grid gap-1 py-3 sm:grid-cols-[minmax(0,220px)_1fr] sm:gap-6", changed && "-mx-2 rounded-[8px] bg-accent-wash px-2 shadow-[inset_2px_0_0_var(--color-accent)]")}>
                     <dt className="text-[14px] font-medium text-ink-3 sm:pt-px">{f.label}</dt>
-                    <dd className={cx("text-[15.5px] leading-snug whitespace-pre-wrap", isEmpty(f, v) && f.type !== "computed" ? "text-ink-4" : "text-ink", warn && "font-semibold text-bad")}>
+                    <dd className={cx("text-[15.5px] leading-snug whitespace-pre-wrap", isEmpty(f, v) && f.type !== "computed" ? "text-ink-4" : "text-ink", warn && "font-semibold text-bad", toolboxNotOnFile(f, values) && "font-semibold text-warn")}>
                       {text}
                     </dd>
                   </div>
@@ -230,9 +231,13 @@ export function usePdf() {
   const build = useCallback(
     async (s: Submission, v?: SubmissionVersion) => {
       const template = findTemplate(s.templateId)!;
-      const history = s.version > 1 && adapter ? await adapter.listVersions(s.id).catch(() => []) : [];
+      const prior = !!v && v.version !== s.version;
+      const history = adapter ? await adapter.listVersions(s.id).catch(() => []) : [];
+      // Corrective actions print as they stand now, so a closed one never reads "Open" on the PDF.
+      const actions = adapter && !prior && actionsTable(template) ? await adapter.listActions({ submissionIds: [s.id] }).catch(() => undefined) : undefined;
       const bytes = await buildFormPdf(s, template, {
         history,
+        actions,
         company: COMPANY.name,
         lookups: { employeeName, topicTitle },
         getMedia: (id) => getMediaBlob(adapter, id),

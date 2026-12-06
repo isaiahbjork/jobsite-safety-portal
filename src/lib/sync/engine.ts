@@ -233,6 +233,12 @@ export class SyncEngine {
     return this.flush("manual");
   }
 
+  /** Take an item out of the outbox (one the server refused, once the person has dealt with it). */
+  async remove(id: string) {
+    await this.store.delete(id);
+    await this.refresh();
+  }
+
   /** Remove synced items older than maxAgeMs, keeping the history short. */
   async prune(maxAgeMs = 7 * 24 * 3600_000) {
     const cutoff = this.env.now() - maxAgeMs;

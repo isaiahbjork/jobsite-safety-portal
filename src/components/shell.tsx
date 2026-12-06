@@ -21,7 +21,7 @@ interface NavItem {
 }
 
 const FIELD: NavItem[] = [
-  { href: "/home/", label: "Home", icon: "home", tiles: [] },
+  { href: "/home/", label: "Home", icon: "home", tiles: [], match: ["/actions"] },
   { href: "/forms/", label: "Forms", icon: "forms", tiles: ["forms", "incident", "my_forms"], match: ["/forms"] },
   { href: "/toolbox/", label: "Toolbox talks", icon: "toolbox", tiles: ["toolbox"] },
   { href: "/library/", label: "Safety library", icon: "library", tiles: ["library", "library_admin"] },
@@ -293,7 +293,7 @@ function SignOutSheet() {
     if (!signOutAsked) setDrafts(null);
     if (!signOutAsked || !me) return;
     draftStore.list(me.id).then((d) => {
-      const n = d.filter((x) => x.state === "editing").length;
+      const n = d.filter((x) => x.state === "editing" && !x.untouched).length;
       setDrafts(n);
       if (n === 0 && unsent === 0) void signOut();
     });

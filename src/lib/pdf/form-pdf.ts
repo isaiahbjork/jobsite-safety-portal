@@ -4,9 +4,9 @@
 // footer with the version and page numbers.
 
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type PDFImage } from "pdf-lib";
-import { cellText, checklistLabels, formatValue, isEmpty, isVisible, type Lookups } from "../forms/engine";
+import { RECORD_STATE_LABEL, actionTitle, cellText, checklistLabels, completionStatus, formatValue, isEmpty, isVisible, recordState, type Lookups } from "../forms/engine";
 import type { ChecklistAnswer, FormTemplate, TableRow } from "../forms/schema";
-import type { Attachment, Signature, Submission, SubmissionVersion } from "../data/types";
+import type { Attachment, CorrectiveAction, Signature, Submission, SubmissionVersion } from "../data/types";
 
 const PAGE = { w: 612, h: 792 };
 const M = 48;
@@ -27,6 +27,8 @@ export interface PdfOptions {
   version?: { version: number; values: Submission["values"]; signatures: Signature[]; attachments: Attachment[]; editedAt: string; editedByName: string };
   /** Revision history, printed as an audit trail at the end. */
   history?: SubmissionVersion[];
+  /** The record's corrective actions as they stand now (current version only): printed in place of the table rows. */
+  actions?: CorrectiveAction[];
 }
 
 /** pdf-lib's standard fonts are WinAnsi. Map what we can, drop the rest. */
@@ -140,6 +142,10 @@ function dataUrlBytes(url: string) {
   return out;
 }
 
+function fmtDay(iso: string) {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
 function fmt(iso: string) {
   return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
@@ -176,10 +182,11 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
   w.y = PAGE.h - M - 44;
   w.text(template.name, { size: 22, font: f.bold, lh: 26 });
   w.text(`${s.context.project.number} ${s.context.project.name} · ${s.context.project.address}`, { size: 10.5, color: INK3 });
-  const status =
-    s.status === "complete" && !opts.version ? "Complete" : signatures.some((x) => !x.valid) || s.status === "needs_signatures" ? "Needs signatures" : "Complete";
+  // The same words as the app and the CSVs.
+  const state = opts.version ? recordState(template, { status: completionStatus(template, signatures, values), signatures, values }) : recordState(template, s);
+  const status = RECORD_STATE_LABEL[state];
   w.y -= 4;
-  w.text(`Version ${version}${opts.version ? " (prior version)" : ""} · ${status}`, { size: 9.5, font: f.bold, color: status === "Complete" ? OK : BAD });
+  w.text(`Version ${version}${opts.version ? " (prior version)" : ""} · ${status}`, { size: 9.5, font: f.bold, color: state === "complete" ? OK : state === "awaiting_approval" ? WARN : BAD });
   w.rule(INK, 10);
 
   // System context
@@ -197,6 +204,8 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
 
   // Sections
   const photoIds: string[] = [];
+  /** After photos from closed corrective actions: not attachments of the record, but printed with its photos. */
+  const extra: Attachment[] = [];
   for (const section of template.sections) {
     const fields = section.fields.filter((fl) => isVisible(fl, values) && fl.type !== "info");
     if (!fields.length) continue;
@@ -216,7 +225,8 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
       if (field.type === "checklist") {
         const answers = (v as Record<string, ChecklistAnswer>) ?? {};
         const labels = checklistLabels(field);
-        w.text(field.label, { size: 9.5, font: f.bold });
+        // A checklist named like its section doesn't print its name twice.
+        if (field.label.toLowerCase() !== section.title.toLowerCase()) w.text(field.label, { size: 9.5, font: f.bold });
         w.y -= 2;
         for (const item of field.items) {
           const a = answers[item.id];
@@ -224,6 +234,49 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
           w.row(`  ${item.label}`, `${r}${a?.note ? ` - ${a.note}` : ""}${a?.photos?.length ? ` (${a.photos.length} photo${a.photos.length === 1 ? "" : "s"})` : ""}`, { valueColor: a?.r === "fail" ? BAD : a?.r === "pass" ? OK : INK3, bold: a?.r === "fail" });
           if (a?.photos?.length) photoIds.push(...a.photos);
         }
+        continue;
+      }
+      if (field.type === "table" && field.actionsForFailed && opts.actions && !opts.version) {
+        // Corrective actions as they stand now: who has it, when it's due, and how it was closed.
+        const acts = opts.actions;
+        const open = acts.filter((a) => a.status === "open").length;
+        w.text(`${field.label}${acts.length ? ` · ${open ? `${open} open` : "all closed"}` : ""}`, { size: 9.5, font: f.bold });
+        if (!acts.length) {
+          w.text("None", { size: 10, color: INK3 });
+          continue;
+        }
+        const totalW = PAGE.w - M * 2;
+        const widths = [0.44, 0.2, 0.12, 0.24].map((x) => x * totalW);
+        const xs = widths.map((_, i) => M + widths.slice(0, i).reduce((a, b) => a + b, 0));
+        w.need(30);
+        w.y -= 4;
+        ["Issue", "Assigned to", "Due", "Status"].forEach((h, i) => w.page.drawText(h, { x: xs[i], y: w.y - 8, size: 8, font: f.bold, color: INK3 }));
+        w.y -= 12;
+        w.page.drawLine({ start: { x: M, y: w.y }, end: { x: PAGE.w - M, y: w.y }, thickness: 0.5, color: HAIR });
+        const today = new Date().toISOString().slice(0, 10);
+        for (const a of acts) {
+          const late = a.status === "open" && !!a.due && a.due < today;
+          const st = a.status === "closed" ? `Closed ${a.closedAt ? fmtDay(a.closedAt) : ""}${a.closedByName ? ` by ${a.closedByName}` : ""}` : late ? "Overdue" : "Open";
+          const cells = [a.note ? `${actionTitle(a)}\n${a.note}` : actionTitle(a), a.ownerId ? opts.lookups.employeeName(a.ownerId) : "-", a.due ? fmtDay(`${a.due}T12:00:00`) : "-", st].map((t, i) => wrap(t || "-", f.reg, 9, widths[i] - 8));
+          const closeLines = a.status === "closed" && a.closeNote ? wrap(`What was done: ${a.closeNote}${a.closePhotos.length ? ` (${a.closePhotos.length} after photo${a.closePhotos.length === 1 ? "" : "s"}, see Photos)` : ""}`, f.ital, 8.5, totalW - 8) : [];
+          const h = Math.max(...cells.map((l) => l.length)) * 12 + 6 + closeLines.length * 11;
+          w.need(h);
+          const top = w.y;
+          cells.forEach((lines, i) =>
+            lines.forEach((l, k) =>
+              w.page.drawText(l, { x: xs[i], y: top - 11 - k * 12, size: 9, font: i === 3 ? f.bold : f.reg, color: i === 3 ? (a.status === "closed" ? OK : late ? BAD : WARN) : INK }),
+            ),
+          );
+          const base = top - Math.max(...cells.map((l) => l.length)) * 12 - 6;
+          closeLines.forEach((l, k) => w.page.drawText(l, { x: xs[0], y: base - 6 - k * 11, size: 8.5, font: f.ital, color: INK3 }));
+          for (const p of a.closePhotos) {
+            photoIds.push(p.id);
+            extra.push({ ...p, name: `After: ${actionTitle(a).slice(0, 40)}` });
+          }
+          w.y = top - h;
+          w.page.drawLine({ start: { x: M, y: w.y }, end: { x: PAGE.w - M, y: w.y }, thickness: 0.4, color: HAIR });
+        }
+        w.y -= 6;
         continue;
       }
       if (field.type === "table") {
@@ -285,7 +338,7 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
     for (const id of photoIds) {
       const blob = await opts.getMedia(id);
       const img = blob ? await embed(doc, blob) : null;
-      const a = attachments.find((x) => x.id === id);
+      const a = attachments.find((x) => x.id === id) ?? extra.find((x) => x.id === id);
       if (!img) {
         w.text(`Photo ${a?.name ?? id} not available on this device`, { size: 9, color: INK3 });
         continue;
@@ -352,15 +405,19 @@ export async function buildFormPdf(s: Submission, template: FormTemplate, opts: 
     }
   }
 
-  // Audit trail: who changed what, when and why.
-  const history = (opts.history ?? []).filter((h) => h.version > 1);
+  // Audit trail: who changed what, when and why, and the signatures added along the way (approvals, re-signing).
+  const history = (opts.history ?? []).filter((h) => h.version > 1 || h.kind === "signature");
   if (history.length) {
     w.y -= 12;
     w.need(60);
-    w.text("REVISION HISTORY", { size: 8.5, font: f.bold, color: INK3 });
+    w.text("HISTORY", { size: 8.5, font: f.bold, color: INK3 });
     w.rule(HAIR, 4);
     w.row("Version 1", `Submitted ${fmt(s.submittedAt)} by ${s.submittedByName}`);
     for (const h of history) {
+      if (h.kind === "signature") {
+        w.row(h.reason.startsWith("Approved") ? "Approved" : h.reason.startsWith("Re-signed") ? "Re-signed" : "Signed", `${fmt(h.editedAt)} by ${h.editedByName}: ${h.reason}`);
+        continue;
+      }
       w.row(`Version ${h.version}`, `${fmt(h.editedAt)} by ${h.editedByName}: ${h.reason}${h.invalidatedSignatureIds.length ? ` (voided ${h.invalidatedSignatureIds.length} signature${h.invalidatedSignatureIds.length === 1 ? "" : "s"})` : ""}`, { bold: true });
       for (const c of h.changes.slice(0, 40)) w.row(`  ${c.label}`, `${c.before}  ->  ${c.after}`);
       if (h.changes.length > 40) w.row("", `+${h.changes.length - 40} more changes`);

@@ -69,8 +69,8 @@ export const hotWork: FormTemplate = {
   ],
   signatures: [
     { id: "issuer", label: "Permit issued by", who: "submitter", required: true, covers: "all", attestation: "The precautions above are in place." },
-    { id: "worker", label: "Hot work operator", who: "worker", required: true, covers: ["work", "precautions"], attestation: "I understand the permit conditions." },
-    { id: "watch", label: "Fire watch", who: "worker", required: true, covers: ["firewatch"], attestation: "I will stay for the full fire watch." },
+    { id: "worker", label: "Hot work operator", who: "worker", namedBy: "performed_by", independent: true, required: true, covers: ["work", "precautions"], attestation: "I understand the permit conditions." },
+    { id: "watch", label: "Fire watch", who: "worker", namedBy: "fire_watch", required: true, covers: ["firewatch"], attestation: "I will stay for the full fire watch." },
   ],
 };
 

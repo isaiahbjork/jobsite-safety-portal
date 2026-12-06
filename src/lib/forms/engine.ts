@@ -340,6 +340,32 @@ export interface SignerContext {
   values: FormValues;
   /** The project's superintendent and PM, who sign approval slots. Without it, approvals are refused. */
   project?: ProjectApprovers | null;
+  /** The company roster. Named-worker slots and visitor names are checked against it. */
+  roster?: RosterEntry[];
+}
+
+export interface RosterEntry {
+  id: string;
+  name: string;
+}
+
+/** Names compare without case or extra spaces: "wade  lusk" is Wade Lusk. */
+export function sameName(a: string | null | undefined, b: string | null | undefined) {
+  const n = (x: string | null | undefined) => (x ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  return n(a) !== "" && n(a) === n(b);
+}
+
+/** The person a named-worker slot belongs to: the name written in its field, and their roster id if they're on it. */
+export function namedSigner(template: FormTemplate, slot: SignatureSlot, values: FormValues, roster: RosterEntry[] = []): { name: string; id: string | null; field: string } | null {
+  if (!slot.namedBy) return null;
+  const field = findField(template, slot.namedBy)?.field;
+  const name = typeof values[slot.namedBy] === "string" ? (values[slot.namedBy] as string).trim().replace(/\s+/g, " ") : "";
+  return { name, id: roster.find((e) => sameName(e.name, name))?.id ?? null, field: field?.label ?? slot.namedBy };
+}
+
+/** A visitor's typed name that belongs to someone on the roster: they sign as themselves, not as a visitor. */
+export function rosterNameClash(name: string, roster: RosterEntry[] = []) {
+  return roster.find((e) => sameName(e.name, name)) ?? null;
 }
 
 /** Why this signature can't go in its slot, or null when it can. The same rule runs on the server. */
@@ -354,6 +380,20 @@ export function signerError(template: FormTemplate, sig: Signature, ctx: SignerC
     if (ctx.actorId !== sig.signerId) return `“${slot.label}” is signed by the approver, from their own sign-in`;
   }
   if (slot.who === "crew" && sig.signerId && !crewList(template, ctx.values).includes(sig.signerId)) return `${sig.signerName} isn’t on the attendee list`;
+  if (slot.who === "crew" && !sig.signerId && rosterNameClash(sig.signerName, ctx.roster))
+    return `${sig.signerName} is on the company roster. Add them to the crew list instead of signing as a visitor.`;
+  if (slot.who === "worker") {
+    if (slot.independent && sig.signerId) {
+      if (sig.signerId === ctx.submittedBy) return `${sig.signerName} filed this form and can’t also sign “${slot.label}”`;
+      const approvers = [ctx.project?.superintendentId, ctx.project?.pmId];
+      if (approvers.includes(sig.signerId)) return `${sig.signerName} approves this project’s forms and can’t sign “${slot.label}”`;
+    }
+    const named = namedSigner(template, slot, ctx.values, ctx.roster);
+    if (named) {
+      if (!named.name) return `Fill in “${named.field}” before “${slot.label}” is signed`;
+      if (!sameName(sig.signerName, named.name) || (sig.signerId ?? null) !== named.id) return `“${slot.label}” is signed by ${named.name}, the person named on the form`;
+    }
+  }
   return null;
 }
 
@@ -520,6 +560,14 @@ function fmtDate(v: string) {
   return new Date(y, mo - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
+/**
+ * A Daily Report that says a toolbox talk was held when none was filed for that job and day. The app records what it
+ * found when the report was filed (toolbox_on_file), so the record, the PDF and the CSV all flag it.
+ */
+export function toolboxNotOnFile(field: Pick<Field, "id">, values: FormValues) {
+  return field.id === "toolbox_held" && values.toolbox_held === true && values.toolbox_on_file === false;
+}
+
 export function formatValue(template: FormTemplate, field: Field, value: unknown, values: FormValues, lookups: Lookups = DEFAULT_LOOKUPS): string {
   if (field.type === "computed") {
     const v = computeValue(template, field, values);
@@ -546,6 +594,7 @@ export function formatValue(template: FormTemplate, field: Field, value: unknown
     case "multiselect":
       return (value as string[]).map((v) => field.options.find((o) => o.value === v)?.label ?? v).join(", ");
     case "yesno":
+      if (value && toolboxNotOnFile(field, values)) return "Yes, but no toolbox talk was on file";
       return value ? "Yes" : "No";
     case "personnel":
       return (value as string[]).map(lookups.employeeName).join(", ");
@@ -734,6 +783,21 @@ export function awaitingApprovalOnly(template: FormTemplate, signatures: Signatu
   return owed.length > 0 && owed.every(isApproval);
 }
 
+/**
+ * One status vocabulary for the app, the PDF, the CSVs and the ZIP index: a record is complete, filed and waiting
+ * only on an approval, or still missing a signature from the people on the job.
+ */
+export type RecordState = "complete" | "awaiting_approval" | "needs_signatures";
+export const RECORD_STATE_LABEL: Record<RecordState, string> = {
+  complete: "Complete",
+  awaiting_approval: "Awaiting approval",
+  needs_signatures: "Needs signatures",
+};
+export function recordState(template: FormTemplate, s: Pick<Submission, "status" | "signatures" | "values">): RecordState {
+  if (s.status === "complete") return "complete";
+  return awaitingApprovalOnly(template, s.signatures, s.values) ? "awaiting_approval" : "needs_signatures";
+}
+
 /* ---------- corrective actions as records ---------- */
 
 /**
@@ -802,6 +866,12 @@ export function syncActions(
   const kept = new Set(rows.map((r) => `${s.id}.${r._id}`));
   const remove = existing.filter((a) => a.submissionId === s.id && a.status === "open" && !kept.has(a.id)).map((a) => a.id);
   return { upsert, remove };
+}
+
+/** An action's short title: the checklist item it came from, without the inspector's note repeated after it. */
+export function actionTitle(a: Pick<CorrectiveAction, "issue" | "note">) {
+  const note = a.note?.trim();
+  return note && a.issue.endsWith(`: ${note}`) ? a.issue.slice(0, -(note.length + 2)) : a.issue;
 }
 
 export function actionOverdue(a: Pick<CorrectiveAction, "status" | "due">, today: string) {

@@ -152,6 +152,13 @@ export interface SignatureSlot {
    * Approvals never block submitting: the slot becomes a request on the approver's home.
    */
   who: "submitter" | "supervisor" | "pm" | "crew" | "worker" | "any";
+  /**
+   * "worker" slots: the text field that names the person who signs (the operator, the fire watch). Only that person
+   * signs, as the name written there: a roster employee from their roster entry, anyone else by that exact name.
+   */
+  namedBy?: string;
+  /** "worker" slots: a separate person from the one who filed the form and from the project's approvers. */
+  independent?: boolean;
   multiple?: boolean;
   required?: boolean;
   /** Required (and shown) only while this computed field is over its warnAbove threshold. */

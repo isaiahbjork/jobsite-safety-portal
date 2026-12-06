@@ -7,7 +7,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ActionRow, ActionSheet } from "@/components/actions";
+import { ActionRow, ActionSheet, sortActions } from "@/components/actions";
 import { namesOr } from "@/components/form/signatures";
 import { ProjectPicker } from "@/components/project-picker";
 import { Screen } from "@/components/shell";
@@ -89,7 +89,7 @@ export default function HomePage() {
   }, [project]);
 
   useEffect(() => {
-    if (me) draftStore.list(me.id).then((d) => setDrafts(d.filter((x) => x.state === "editing")));
+    if (me) draftStore.list(me.id).then((d) => setDrafts(d.filter((x) => x.state === "editing" && !x.untouched)));
   }, [syncTick, me]);
 
   useEffect(() => {
@@ -192,7 +192,7 @@ export default function HomePage() {
             who runs jobs) the open actions and missing signatures on those jobs. */}
         <aside className="mt-10 space-y-10 lg:mt-0 lg:pt-2" data-testid="needs-me">
           {approvals.length > 0 && <NeedsApproval list={approvals} meId={me.id} projects={byProject} />}
-          {assigned.length > 0 && <ActionList id="assigned" title="Assigned to you" list={assigned} onOpen={setOpenAction} showOwner={false} testid="assigned-to-you" />}
+          {assigned.length > 0 && <ActionList id="assigned" title="Assigned to you" list={assigned} onOpen={setOpenAction} showOwner={false} testid="assigned-to-you" more="/actions/" />}
           {records && (
             <ActionList
               id="open-actions"
@@ -337,6 +337,8 @@ function FieldToday({
   const quick = ["toolbox-talk", "pre-task-plan", "jha", "site-inspection"].filter((id) => canStart(me, id));
   const report = filed[0];
   const reportNeedsMe = report && report.submittedBy === me.id && report.status === "needs_signatures";
+  // Today's Daily Report has its own card above; the list counts only the other forms waiting on me.
+  const owedOthers = reportNeedsMe ? owed.filter((x) => x.id !== report.id) : owed;
 
   return (
     <>
@@ -410,13 +412,13 @@ function FieldToday({
                 testid="tile-toolbox"
               />
             )}
-            {owed.length > 0 && (
+            {owedOthers.length > 0 && (
               <Row
                 icon="pen"
                 tone="text-warn"
-                title={`${plural(owed.length, "form")} ${owed.length === 1 ? "needs" : "need"} your signature`}
-                sub={`${findTemplate(owed[0].templateId)?.name} · ${fmtDate(owed[0].formDate)}`}
-                href={`/forms/view/?id=${owed[0].id}`}
+                title={`${plural(owedOthers.length, reportNeedsMe ? "other form" : "form")} ${owedOthers.length === 1 ? "needs" : "need"} your signature`}
+                sub={`${findTemplate(owedOthers[0].templateId)?.name} · ${fmtDate(owedOthers[0].formDate)}`}
+                href={`/forms/view/?id=${owedOthers[0].id}`}
               />
             )}
             {tiles.includes("incident") && <Row icon="nearmiss" tone="text-accent-ink" title="Report an incident or near miss" sub="Two minutes. Works with no signal." href="/forms/?cat=incident" testid="tile-incident" />}
@@ -635,7 +637,7 @@ function ActionList({
   more?: string;
   loading?: boolean;
 }) {
-  const sorted = [...list].sort((a, b) => String(a.due ?? "9").localeCompare(String(b.due ?? "9")));
+  const sorted = sortActions(list);
   return (
     <section aria-labelledby={`${id}-h`} data-testid={testid}>
       <div className="flex items-baseline justify-between pb-1">
@@ -643,8 +645,8 @@ function ActionList({
           {title} <span className="tnum text-ink-4">{loading ? "" : list.length}</span>
         </h2>
         {more && list.length > 0 && (
-          <Link href={more} className="-mr-2 inline-flex h-11 items-center px-2 text-[14px] font-semibold text-ink-3 hover:text-ink">
-            All actions
+          <Link href={more} className="-mr-2 inline-flex h-11 items-center px-2 text-[14px] font-semibold text-ink-3 hover:text-ink" data-testid={testid ? `${testid}-all` : undefined}>
+            {list.length > 5 ? `All ${list.length}` : "All actions"}
           </Link>
         )}
       </div>
@@ -690,7 +692,7 @@ function NeedsApproval({ list, meId, projects }: { list: Submission[]; meId: str
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[15px] font-semibold">{t?.name}</div>
                   <div className="tnum truncate text-[13px] text-ink-3">
-                    {s.context.project.number} · {fmtDate(s.formDate)} · {s.submittedByName} · {slots.map((x) => x.label.toLowerCase()).join(", ")}
+                    {s.context.project.number} · {fmtDate(s.formDate)} · {s.submittedByName} · {slots.map((x) => lowerLabel(x.label)).join(", ")}
                   </div>
                 </div>
                 <Icon name="chev-r" size={18} className="shrink-0 text-ink-4" />
@@ -730,7 +732,7 @@ function Owed({ week, meId, others }: { week: Submission[]; meId: string; others
                     ? slotApprovers(sl, project, s.submittedBy).includes(meId)
                       ? "your approval"
                       : `${namesOr(slotApprovers(sl, project, s.submittedBy).map((x) => employeeName(x).split(" ")[0]), (x) => x)}’s approval`
-                    : sl.label.toLowerCase(),
+                    : lowerLabel(sl.label),
               )
               .join(", ");
             return (
@@ -769,4 +771,12 @@ function ProgressRing({ ratio }: { ratio: number }) {
       <circle cx="13" cy="13" r={r} fill="none" stroke="var(--color-accent)" strokeWidth="3" strokeDasharray={c} strokeDashoffset={c * (1 - ratio)} strokeLinecap="round" />
     </svg>
   );
+}
+
+/** "Supervisor approval" -> "supervisor approval", but "PM sign-off" keeps its capitals. */
+function lowerLabel(label: string) {
+  return label
+    .split(" ")
+    .map((w) => (/^[A-Z]{2,}\b/.test(w) ? w : w.toLowerCase()))
+    .join(" ");
 }

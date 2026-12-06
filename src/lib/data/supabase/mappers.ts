@@ -237,6 +237,7 @@ export interface VersionRow {
   id: string;
   submission_id: string;
   version: number;
+  kind?: "edit" | "signature";
   values: SubmissionVersion["values"];
   signatures: SubmissionVersion["signatures"];
   attachments: SubmissionVersion["attachments"];
@@ -253,6 +254,7 @@ export function toVersion(r: VersionRow): SubmissionVersion {
     id: r.id,
     submissionId: r.submission_id,
     version: r.version,
+    kind: r.kind ?? "edit",
     values: r.values,
     signatures: r.signatures,
     attachments: r.attachments,

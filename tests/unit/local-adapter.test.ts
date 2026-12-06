@@ -84,10 +84,35 @@ describe("approval slots in the local backend", () => {
     await db.push(approve(DANA), noMedia);
     const s = (await db.getSubmission(jhaId))!;
     expect(s.status).toBe("complete");
-    expect((await db.listVersions(jhaId)).at(-1)!.reason).toBe("Approved (Supervisor approval)");
+    // An approval is a signature on version 1, not a new version: "v2" and the Revised filter mean an edit.
+    expect(s.version).toBe(1);
+    expect(s.revisedAt).toBeNull();
+    expect((await db.listVersions(jhaId)).at(-1)).toMatchObject({ kind: "signature", version: 1, reason: "Approved (Supervisor approval)" });
 
     await db.signInAs(TOM);
     expect(await rejection(db.push(approve(TOM), noMedia))).toMatch(/already signed/);
+  });
+});
+
+describe("named signers in the local backend", () => {
+  const CODY = "emp-cody-hart"; // a carpenter on the roster
+  const precautions = Object.fromEntries(["sprinklers", "combustibles", "floors", "extinguisher", "cylinders", "ventilation"].map((k) => [k, { r: "pass" }]));
+  const hotWork = { work_type: ["welding"], location: "L3 east stair", performed_by: "Cody Hart", valid_from: "08:00", valid_to: "12:00", precautions, fire_watch: "Ray Ellison", watch_minutes: "60" };
+
+  it("takes the hot work operator and fire watch only from the people the permit names", async () => {
+    await db.signInAs(MARCUS);
+    const file = (worker: Signature, watch: Signature) => db.push(submission("hot-work", MARCUS, hotWork, [sig("issuer", MARCUS), worker, watch]), noMedia);
+    expect(await rejection(file(sig("worker", MARCUS, "Marcus Reyes"), sig("watch", null, "Ray Ellison")))).toMatch(/filed this form and can’t also sign/);
+    expect(await rejection(file(sig("worker", TOM, "Tom Brennan"), sig("watch", null, "Ray Ellison")))).toMatch(/approves this project’s forms/);
+    expect(await rejection(file(sig("worker", null, "Cody Hart"), sig("watch", null, "Ray Ellison")))).toMatch(/signed by Cody Hart/);
+    expect(await rejection(file(sig("worker", CODY, "Cody Hart"), sig("watch", null, "Dana Whitfield")))).toMatch(/signed by Ray Ellison/);
+    const ok = await file(sig("worker", CODY, "Cody Hart"), sig("watch", null, "Ray Ellison"));
+    expect((await db.getSubmission(ok.serverId))!.status).toBe("complete");
+  });
+
+  it("refuses a visitor signing under a roster name", async () => {
+    await db.signInAs(MARCUS);
+    expect(await rejection(db.push(submission("jha", MARCUS, jhaValues, [sig("preparer", MARCUS), sig("crew", BEN), sig("crew", null, "Dana Whitfield")]), noMedia))).toMatch(/on the company roster/);
   });
 });
 
@@ -140,5 +165,31 @@ describe("project activity", () => {
     expect(rows.some((r) => r.templateId === "toolbox-talk" && r.projectId === P && r.submittedBy !== LUIS)).toBe(true);
     const visible = new Set(rows.map((r) => r.projectId));
     expect([...visible].sort()).toEqual(["prj-25-097", "prj-25-114"]);
+  });
+});
+
+describe("after photos", () => {
+  it("closing an action the inspector photographed takes an after photo", async () => {
+    const answers = Object.fromEntries(
+      getTemplate("site-inspection").sections.flatMap((x) => x.fields).filter((f) => f.type === "checklist").map((f) => [f.id, Object.fromEntries((f.type === "checklist" ? f.items : []).map((i) => [i.id, { r: "pass" }]))]),
+    );
+    const photo = (id: string) => ({ id, fieldId: "fall_items", kind: "photo" as const, name: `${id}.jpg`, mimeType: "image/jpeg", size: 1000, takenAt: new Date().toISOString() });
+    const values = {
+      ...answers,
+      fall_items: { ...answers.fall_items, holes: { r: "fail", note: "Cover lifted at the shaft", photos: ["ph-before"] } },
+      corrective: [{ _id: "c1", _item: "fall_items.holes", issue: "Re-cover and mark the hole", owner: MARCUS, due: "2026-12-05", status: "open" }],
+    };
+    await db.signInAs(DANA);
+    const filing = submission("site-inspection", DANA, values, [sig("inspector", DANA)]);
+    filing.payload.submission.attachments = [photo("ph-before")];
+    const subId = (await db.push(filing, noMedia)).serverId;
+    const [a] = await db.listActions({ submissionIds: [subId] });
+    expect(a.photos.map((p) => p.id)).toEqual(["ph-before"]);
+
+    await db.signInAs(MARCUS);
+    const close = (photos: ReturnType<typeof photo>[]) => item<ActionClosePayload>("action", { actionId: a.id, submissionId: subId, note: "Screwed-down plywood, painted HOLE", photos, mediaIds: [], closedBy: "", closedByName: "" });
+    expect(await rejection(db.push(close([]), noMedia))).toMatch(/after photo/);
+    await db.push(close([photo("ph-after")]), noMedia);
+    expect((await db.listActions({ submissionIds: [subId] }))[0]).toMatchObject({ status: "closed", closedBy: MARCUS });
   });
 });
