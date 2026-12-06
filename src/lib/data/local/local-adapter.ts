@@ -14,7 +14,7 @@ import LIBRARY from "../library.json";
 import type { ActionQuery, CorrectiveAction, Division, Employee, LibraryDocument, Project, ProjectActivity, RecordQuery, Submission, SubmissionVersion, ToolboxTopic } from "../types";
 import { getMeta, serverDb, setMeta, SERVER_DB, resetServerDbHandle, type ServerDb } from "./server-db";
 
-export const SEED_VERSION = 10;
+export const SEED_VERSION = 11;
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 
 export interface LocalAdapterOptions {

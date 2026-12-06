@@ -198,6 +198,42 @@ const INCIDENTS: Partial<FormValues>[] = [
   },
 ];
 
+/* ---------- inspection findings: what was seen, and the action written for it ---------- */
+
+const FINDINGS: Record<string, [finding: string, action: string]> = {
+  walkways: ["Drywall carts parked on the stair 2 landing", "Clear stair 2 landing; carts go in the laydown room"],
+  material_storage: ["Board stack leaning at the slab edge, grid C", "Restack board flat, 6 ft back from the edge"],
+  waste: ["Dumpster overfilled, debris on the drive", "Swap the dumpster; pick up the drive"],
+  lighting: ["Stair 1 lights out between L2 and L3", "Re-lamp stair 1 temp lights"],
+  signage: ["Hard hat sign missing at the east gate", "Post PPE and hard hat signs at the east gate"],
+  edges: ["Mid-rail missing at grid C4, level 3", "Replace mid-rail at C4 and re-inspect the run"],
+  holes: ["Floor opening at shaft 2 covered with loose ply", "Secure and mark the shaft 2 cover"],
+  harness: ["Lanyard with a torn label in use on the deck", "Tag out the lanyard; check the crew's harnesses"],
+  leading_edge: ["Leading-edge work without the written plan on site", "Post the leading-edge plan and brief the crew"],
+  rescue: ["No rescue plan for the boom lift work", "Write the rescue plan for the lift and review it at huddle"],
+  scaffold_tag: ["Scaffold at the north elevation has no tag", "Get the scaffold inspected and tagged before use"],
+  planking: ["Gap in the planking on the third lift", "Plank the third lift fully; add toe boards"],
+  ladder_condition: ["Step ladder with a cracked rail in use", "Remove the ladder from site and replace it"],
+  ladder_setup: ["Extension ladder short of the landing at the roof", "Use the 32 ft ladder, tied off, 3 ft above the landing"],
+  gfci: ["Cord plugged in without GFCI at the temp panel", "Add GFCI protection at temp panel TP-2"],
+  cords: ["Cord run through standing water by the dock", "Reroute the cord overhead; replace the damaged length"],
+  panels: ["Panel LP-1 door open, carts stored in front", "Close LP-1, keep 36 in clear"],
+  overhead: ["Boom working near the overhead line, no spotter", "Mark the line; assign a spotter for boom work"],
+  protective_system: ["Trench at the storm line over 5 ft, not boxed", "Set the trench box before anyone goes in"],
+  spoil: ["Spoil pile right at the trench edge", "Pull the spoil back 2 ft from the edge"],
+  egress: ["No ladder in the trench at MH-3", "Set a ladder within 25 ft of the work"],
+  hard_hats: ["Two workers without hard hats at the loading dock", "Hard hat reminder at the huddle; spot-check the dock"],
+  eyes: ["Cutting without eye protection at the saw station", "Glasses at the saw station; brief the crew"],
+  hi_vis: ["Flagger without a vest at the gate", "Issue vests; keep spares at the gate"],
+  hearing: ["No hearing protection near the chop saw", "Stock earplugs at the saw station"],
+  extinguishers: ["Extinguisher at stair 2 overdue for inspection", "Replace the stair 2 extinguisher and tag it"],
+  flammables: ["Gas cans stored by the trailer steps", "Move fuel to the flammables cabinet"],
+  hot_work: ["Grinding on L2 without a hot work permit", "Stop and issue the hot work permit before resuming"],
+  inspections: ["Telehandler daily check sheet not filled in", "Complete the daily checks before start of shift"],
+  backup_alarms: ["Skid steer backup alarm not working", "Repair the backup alarm; spotter until fixed"],
+  operators: ["Lift operator's card not on file", "Get the operator's card on file or swap operators"],
+};
+
 /* ---------- signatures ---------- */
 
 function signature(slot: string, who: Employee | { id?: string; name: string; role: string }, at: Date, n = 0): Signature {
@@ -409,14 +445,14 @@ export function generateRecords(employees: Employee[], projects: Project[], opts
         values.corrective = failed.map((x, k) => {
           const fixedNow = chance(0.6);
           const due = new Date(date.getTime() + (fixedNow ? 0 : pick([1, 2, 3, 5])) * 86_400_000);
-          const where = pick(["at the east stair", "on the level 2 deck", "at the loading dock", "along the north elevation", "by the site trailers"]);
-          const note = fixedNow ? `Found ${where}. Corrected on the spot with the foreman.` : `Found ${where}. Crew told; the foreman is fixing it.`;
           const [fid, iid] = x.key.split(".");
+          const [finding, action] = FINDINGS[iid] ?? [x.label, x.label];
+          const note = fixedNow ? `${finding}. Corrected on the spot with the foreman.` : `${finding}.`;
           (values[fid] as Record<string, ChecklistAnswer>)[iid] = { r: "fail", note };
           return {
             _id: `c${k}`,
             _item: x.key,
-            issue: `${x.label}: ${note}`,
+            issue: action,
             owner: lead.id,
             due: `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`,
             // Closed later through the action itself (see below), so the inspection still says "open".
