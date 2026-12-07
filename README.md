@@ -10,6 +10,10 @@ records. It installs to the home screen as a PWA.
 
 [![Halvard Field case study video, 70 seconds](docs/case-study-poster.jpg)](https://isaiahbjork.github.io/jobsite-safety-portal/case-study.mp4)
 
+**Installs on iPhone (48 s)** · recorded on an iPhone 13 Pro, click the frame to play
+
+[![Halvard Field added to the home screen from Safari on an iPhone 13 Pro, opened full screen, and a Daily Report filed and signed, 48 seconds](docs/iphone-install-poster.jpg)](https://isaiahbjork.github.io/jobsite-safety-portal/iphone-install.mp4)
+
 **Live:** https://isaiahbjork.github.io/jobsite-safety-portal/ · pick any role on the sign-in screen
 (password for every test account: `hardhat`).
 
